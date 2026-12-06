@@ -3,6 +3,8 @@ import {
   createResetGrantReader,
   scheduleResetGrantRead,
   RESET_GRANT_READ_DELAY_MS,
+  recallResetGrantRead,
+  rememberResetGrantRead,
 } from '../src/features/quota/providers/claude/resetGrantReads';
 import type { AnthropicResetGrantStatus } from '../src/services/api/claudeResetGrants';
 
@@ -98,4 +100,14 @@ test('failed reads are released without automatic retry', async () => {
   expect(calls).toBe(1);
   await expect(read('a')).rejects.toThrow('rate limited');
   expect(calls).toBe(2);
+});
+
+test('a remount with the same fetched state reuses the last read; a new fetch does not', () => {
+  const fetched = { status: 'success' };
+  expect(recallResetGrantRead(fetched)).toBeUndefined();
+  rememberResetGrantRead(fetched, status);
+  expect(recallResetGrantRead(fetched)).toBe(status);
+  expect(recallResetGrantRead({ status: 'success' })).toBeUndefined();
+  rememberResetGrantRead(undefined, status);
+  expect(recallResetGrantRead(undefined)).toBeUndefined();
 });

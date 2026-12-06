@@ -17,7 +17,12 @@ import {
   resetGrantFailureMessageKey,
 } from './resetGrantOperations';
 import { canChooseResetGrant } from './resetGrantChoice';
-import { readResetGrantsForCard, scheduleResetGrantRead } from './resetGrantReads';
+import {
+  readResetGrantsForCard,
+  recallResetGrantRead,
+  rememberResetGrantRead,
+  scheduleResetGrantRead,
+} from './resetGrantReads';
 
 /** Card-owned reads; the session-scoped journal owns spending and ambiguous retries. */
 export function useClaudeResetGrants(
@@ -47,6 +52,13 @@ export function useClaudeResetGrants(
     const version = ++generation.current;
     setStatus(null);
     if (!enabled || disabled || !sessionActive || !authIndex) return;
+    // A remount reuses the read for the same fetched state; a reload after spending reads fresh.
+    const remembered = reload === 0 ? recallResetGrantRead(refreshToken) : undefined;
+    if (remembered) {
+      setStatus(remembered);
+      setMessage('');
+      return;
+    }
     let cancelled = false;
     const current = () =>
       !cancelled && version === generation.current && session === apiClient.getConnectionRevision();
@@ -54,6 +66,7 @@ export function useClaudeResetGrants(
       void readResetGrantsForCard(authIndex).then(
         (result) => {
           if (current()) {
+            rememberResetGrantRead(refreshToken, result);
             setStatus(result);
             setMessage('');
           }

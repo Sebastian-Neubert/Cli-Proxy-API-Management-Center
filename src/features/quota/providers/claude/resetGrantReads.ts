@@ -1,5 +1,8 @@
 import { apiClient } from '@/services/api/client';
-import { readClaudeResetGrants } from '@/services/api/claudeResetGrants';
+import {
+  readClaudeResetGrants,
+  type AnthropicResetGrantStatus,
+} from '@/services/api/claudeResetGrants';
 
 export const RESET_GRANT_READ_DELAY_MS = 2000;
 
@@ -43,3 +46,18 @@ export function createResetGrantReader(
 }
 
 export const readResetGrantsForCard = createResetGrantReader();
+
+/**
+ * Last card read per fetched quota state. A card that remounts with the same fetched
+ * state (pagination, sort or passive-poll reorder) reuses it instead of reading again;
+ * a new manual fetch is a new state object and reads fresh.
+ */
+const cardReadsByState = new WeakMap<object, AnthropicResetGrantStatus>();
+
+export function rememberResetGrantRead(state: unknown, result: AnthropicResetGrantStatus) {
+  if (state && typeof state === 'object') cardReadsByState.set(state, result);
+}
+
+export function recallResetGrantRead(state: unknown): AnthropicResetGrantStatus | undefined {
+  return state && typeof state === 'object' ? cardReadsByState.get(state) : undefined;
+}
