@@ -143,8 +143,11 @@ export function QuotaPage() {
 
   // Background re-read without skeleton or error banner. It never bumps the request id,
   // so it cannot invalidate a running loadFiles; any loadFiles started meanwhile wins.
+  // Only one runs at a time, so an older response cannot land after a newer one.
+  const silentRefreshPending = useRef(false);
   const refreshFilesSilently = useCallback(async () => {
-    if (connectionStatus !== 'connected') return;
+    if (connectionStatus !== 'connected' || silentRefreshPending.current) return;
+    silentRefreshPending.current = true;
     const requestId = listRequestRef.current;
     try {
       const data = await authFilesApi.list();
@@ -160,6 +163,8 @@ export function QuotaPage() {
       setError('');
     } catch {
       // Keep the current list; the next poll retries.
+    } finally {
+      silentRefreshPending.current = false;
     }
   }, [connectionStatus, sessionGeneration]);
 
