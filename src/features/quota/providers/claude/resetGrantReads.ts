@@ -47,17 +47,22 @@ export function createResetGrantReader(
 
 export const readResetGrantsForCard = createResetGrantReader();
 
-/**
- * Last card read per fetched quota state. A card that remounts with the same fetched
- * state (pagination, sort or passive-poll reorder) reuses it instead of reading again;
- * a new manual fetch is a new state object and reads fresh.
- */
-const cardReadsByState = new WeakMap<object, AnthropicResetGrantStatus>();
+export type ResetGrantCardRead =
+  | { status: AnthropicResetGrantStatus }
+  | { message: 'rate_limited' | 'read_error' };
 
-export function rememberResetGrantRead(state: unknown, result: AnthropicResetGrantStatus) {
-  if (state && typeof state === 'object') cardReadsByState.set(state, result);
+/**
+ * Outcome of the automatic card read per fetched quota state, success or failure.
+ * A card that remounts with the same fetched state (pagination, sort or passive-poll
+ * reorder) reuses it instead of reading again; a new manual fetch is a new state
+ * object and reads fresh.
+ */
+const cardReadsByState = new WeakMap<object, ResetGrantCardRead>();
+
+export function rememberResetGrantRead(state: unknown, read: ResetGrantCardRead) {
+  if (state && typeof state === 'object') cardReadsByState.set(state, read);
 }
 
-export function recallResetGrantRead(state: unknown): AnthropicResetGrantStatus | undefined {
+export function recallResetGrantRead(state: unknown): ResetGrantCardRead | undefined {
   return state && typeof state === 'object' ? cardReadsByState.get(state) : undefined;
 }

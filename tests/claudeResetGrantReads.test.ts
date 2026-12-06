@@ -105,9 +105,11 @@ test('failed reads are released without automatic retry', async () => {
 test('a remount with the same fetched state reuses the last read; a new fetch does not', () => {
   const fetched = { status: 'success' };
   expect(recallResetGrantRead(fetched)).toBeUndefined();
-  rememberResetGrantRead(fetched, status);
-  expect(recallResetGrantRead(fetched)).toBe(status);
+  rememberResetGrantRead(fetched, { status });
+  expect(recallResetGrantRead(fetched)).toEqual({ status });
+  rememberResetGrantRead(fetched, { message: 'rate_limited' });
+  expect(recallResetGrantRead(fetched)).toEqual({ message: 'rate_limited' });
   expect(recallResetGrantRead({ status: 'success' })).toBeUndefined();
-  rememberResetGrantRead(undefined, status);
+  rememberResetGrantRead(undefined, { status });
   expect(recallResetGrantRead(undefined)).toBeUndefined();
 });
