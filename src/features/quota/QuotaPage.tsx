@@ -3,6 +3,8 @@
  *
  * 保留的行为契约（重设计不改）：
  * - 现有提供商保持点击加载；Devin 首次可见时主动查询一次，不轮询；
+ * - Codex/Claude cards also show the proxy's passive quota snapshots; while the tab is
+ *   visible the credential list is re-read every 30s (no upstream calls);
  * - cacheGeneration 会话隔离 + request-id 去重（见 useQuotaBatchLoader）；
  * - 文件列表变化后按 provider 剪枝额度缓存（已删文件不残留）；
  * - useHeaderRefresh 单槽位：本页唯一注册者，全局刷新 = 重取文件列表。
@@ -20,6 +22,7 @@ import { Skeleton } from '@/components/ui/Skeleton';
 import { StackedColumns } from '@/components/ui/StackedColumns';
 import { readCardLayout, writeCardLayout, type CardLayout } from '@/components/ui/cardLayout';
 import { useHeaderRefresh } from '@/hooks/useHeaderRefresh';
+import { useInterval } from '@/hooks/useInterval';
 import { useNow } from '@/hooks/useNow';
 import { useRevealGroup } from '@/hooks/motion';
 import { useAuthStore, useQuotaStore, useThemeStore } from '@/stores';
@@ -60,11 +63,17 @@ import type { QuotaProviderType } from './providers/types';
 import { useDevinQuotaAutoLoad } from './providers/devin/useDevinQuotaAutoLoad';
 import { useQuotaActions } from './hooks/useQuotaActions';
 import { useQuotaBatchLoader } from './hooks/useQuotaBatchLoader';
+import { withPassiveQuota } from './passiveQuota';
 import { readQuotaUiState, writeQuotaUiState } from './uiState';
 import styles from './QuotaPage.module.scss';
 
 const TAB_IDS: string[] = ['all', ...QUOTA_TAB_ORDER];
 const SKELETON_CARD_COUNT = 6;
+/** Re-reads `GET /credentials` for passive quota snapshots; never calls upstream. */
+const PASSIVE_QUOTA_POLL_MS = 30_000;
+
+const isPageVisible = () =>
+  typeof document === 'undefined' || document.visibilityState === 'visible';
 
 /**
  * Existing providers display filenames; Devin's card and timeline share an
@@ -78,6 +87,8 @@ export function QuotaPage() {
   const resolvedTheme: ResolvedTheme = useThemeStore((state) => state.resolvedTheme);
 
   const [files, setFiles] = useState<AuthFileItem[]>([]);
+  // When the file list was received; elapsed passive windows are judged against it.
+  const [filesAtMs, setFilesAtMs] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [tab, setTab] = useState<QuotaTabId>(() => readQuotaUiState()?.tab ?? 'all');
@@ -117,6 +128,7 @@ export function QuotaPage() {
       const data = await authFilesApi.list();
       if (!isCurrent()) return;
       setFiles(data?.files || []);
+      setFilesAtMs(Date.now());
       setFilesGeneration(sessionGeneration);
     } catch (err: unknown) {
       if (!isCurrent()) return;
@@ -128,6 +140,33 @@ export function QuotaPage() {
   }, [connectionStatus, sessionGeneration, t]);
 
   useHeaderRefresh(loadFiles);
+
+  // Background re-read without skeleton or error banner. It never bumps the request id,
+  // so it cannot invalidate a running loadFiles; any loadFiles started meanwhile wins.
+  // Only one runs at a time, so an older response cannot land after a newer one.
+  const silentRefreshPending = useRef(false);
+  const refreshFilesSilently = useCallback(async () => {
+    if (connectionStatus !== 'connected' || silentRefreshPending.current) return;
+    silentRefreshPending.current = true;
+    const requestId = listRequestRef.current;
+    try {
+      const data = await authFilesApi.list();
+      if (
+        requestId !== listRequestRef.current ||
+        sessionGeneration !== useQuotaStore.getState().cacheGeneration
+      ) {
+        return;
+      }
+      setFiles(data?.files || []);
+      setFilesAtMs(Date.now());
+      setFilesGeneration(sessionGeneration);
+      setError('');
+    } catch {
+      // Keep the current list; the next poll retries.
+    } finally {
+      silentRefreshPending.current = false;
+    }
+  }, [connectionStatus, sessionGeneration]);
 
   useEffect(() => {
     void loadFiles();
@@ -172,12 +211,6 @@ export function QuotaPage() {
     ]
   );
 
-  const getQuota = useCallback(
-    (entry: QuotaFileEntry): QuotaCardState | undefined =>
-      quotaByType[entry.type][getQuotaCacheKey(entry.file)],
-    [quotaByType]
-  );
-
   /* ---------- 归类 / 过滤 / 排序 / 分页 ---------- */
 
   // 只在「最快恢复优先」下订阅分钟时钟。默认序下不门控的话，pageItems 每分钟
@@ -186,6 +219,29 @@ export function QuotaPage() {
   const sortNow = sortMode === 'default' ? 0 : tick;
 
   const entries = useMemo(() => classifyQuotaFiles(files), [files]);
+
+  // Card states with passive snapshots applied, computed once per list or cache change
+  // so unchanged cards keep their state identity.
+  const quotaByCard = useMemo(() => {
+    const states = new Map<string, QuotaCardState | undefined>();
+    entries.forEach((entry) => {
+      const key = getQuotaCacheKey(entry.file);
+      states.set(
+        `${entry.type}:${key}`,
+        withPassiveQuota(entry.type, quotaByType[entry.type][key], entry.file, t, filesAtMs)
+      );
+    });
+    return states;
+  }, [entries, filesAtMs, quotaByType, t]);
+
+  const getQuota = useCallback(
+    (entry: QuotaFileEntry): QuotaCardState | undefined => {
+      const key = getQuotaCacheKey(entry.file);
+      const cardId = `${entry.type}:${key}`;
+      return quotaByCard.has(cardId) ? quotaByCard.get(cardId) : quotaByType[entry.type][key];
+    },
+    [quotaByCard, quotaByType]
+  );
   const tabCounts = useMemo(() => buildTabCounts(entries), [entries]);
   // Account-level settings span every page and tab, so count over all entries.
   const codexCreditOverageCounts = useMemo(
@@ -254,12 +310,12 @@ export function QuotaPage() {
     let loaded = 0;
     let attention = 0;
     entries.forEach((entry) => {
-      const status = quotaByType[entry.type][getQuotaCacheKey(entry.file)]?.status;
+      const status = getQuota(entry)?.status;
       if (status === 'success') loaded += 1;
       else if (status === 'error') attention += 1;
     });
     return { loadedCount: loaded, attentionCount: attention };
-  }, [entries, quotaByType]);
+  }, [entries, getQuota]);
 
   // 剪枝：文件列表落定后，各 provider 缓存只保留仍存在的凭证
   useEffect(() => {
@@ -335,6 +391,26 @@ export function QuotaPage() {
 
   const canUseActions = !disableControls && !loading && filesGeneration === sessionGeneration;
 
+  /* ---------- Passive quota polling ---------- */
+
+  const [pageVisible, setPageVisible] = useState(isPageVisible);
+  useEffect(() => {
+    const handleVisibility = () => setPageVisible(isPageVisible());
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => document.removeEventListener('visibilitychange', handleVisibility);
+  }, []);
+
+  const canPoll = pageVisible && !disableControls && !loading;
+  useInterval(() => void refreshFilesSilently(), canPoll ? PASSIVE_QUOTA_POLL_MS : null);
+
+  // Catch up right away when the tab becomes visible again.
+  const wasVisibleRef = useRef(pageVisible);
+  useEffect(() => {
+    const becameVisible = pageVisible && !wasVisibleRef.current;
+    wasVisibleRef.current = pageVisible;
+    if (becameVisible && canPoll) void refreshFilesSilently();
+  }, [canPoll, pageVisible, refreshFilesSilently]);
+
   /* ---------- 首屏卡片一次性级联入场 ----------
    * 首批数据渲染后立即翻转 cardsAnimated；已挂载的卡片在挂载时捕获过自己的
    * 延迟（QuotaCard 内 useState 初始化），后续切 tab/翻页/刷新新挂载的卡片
@@ -363,6 +439,7 @@ export function QuotaPage() {
         key={key}
         entry={entry}
         quota={getQuota(entry)}
+        fetchedQuota={quotaByType[entry.type][getQuotaCacheKey(entry.file)] ?? null}
         resolvedTheme={resolvedTheme}
         canRefresh={canUseActions && !entry.file.disabled}
         resetting={resettingQuotaName === getQuotaCacheKey(entry.file)}

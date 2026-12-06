@@ -17,7 +17,12 @@ import {
   resetGrantFailureMessageKey,
 } from './resetGrantOperations';
 import { canChooseResetGrant } from './resetGrantChoice';
-import { readResetGrantsForCard, scheduleResetGrantRead } from './resetGrantReads';
+import {
+  readResetGrantsForCard,
+  recallResetGrantRead,
+  rememberResetGrantRead,
+  scheduleResetGrantRead,
+} from './resetGrantReads';
 
 /** Card-owned reads; the session-scoped journal owns spending and ambiguous retries. */
 export function useClaudeResetGrants(
@@ -47,25 +52,37 @@ export function useClaudeResetGrants(
     const version = ++generation.current;
     setStatus(null);
     if (!enabled || disabled || !sessionActive || !authIndex) return;
+    // A remount reuses the read for the same fetched state; a reload after spending reads fresh.
+    const restoreRemembered = () => {
+      const remembered = reload === 0 ? recallResetGrantRead(refreshToken) : undefined;
+      if (!remembered) return false;
+      if ('status' in remembered) setStatus(remembered.status);
+      setMessage('status' in remembered ? '' : remembered.message);
+      return true;
+    };
+    if (restoreRemembered()) return;
     let cancelled = false;
-    const current = () =>
-      !cancelled && version === generation.current && session === apiClient.getConnectionRevision();
+    const sameSession = () => session === apiClient.getConnectionRevision();
+    const current = () => !cancelled && version === generation.current && sameSession();
     const cancelRead = scheduleResetGrantRead(() => {
+      // An earlier mount's read may have finished during the delay.
+      if (restoreRemembered()) return;
       void readResetGrantsForCard(authIndex).then(
         (result) => {
+          // Remember even after unmount so a remount does not read again.
+          if (sameSession()) rememberResetGrantRead(refreshToken, { status: result });
           if (current()) {
             setStatus(result);
             setMessage('');
           }
         },
         (error: unknown) => {
-          if (current()) {
-            setMessage(
-              error instanceof AnthropicResetGrantError && error.code === 'rate_limited'
-                ? 'rate_limited'
-                : 'read_error'
-            );
-          }
+          const message =
+            error instanceof AnthropicResetGrantError && error.code === 'rate_limited'
+              ? 'rate_limited'
+              : 'read_error';
+          if (sameSession()) rememberResetGrantRead(refreshToken, { message });
+          if (current()) setMessage(message);
         }
       );
     }, current);

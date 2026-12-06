@@ -34,6 +34,11 @@ const quotaClasses = bindQuotaClasses(bodyStyles, 'QuotaBody.module.scss');
 export type QuotaCardProps = {
   entry: QuotaFileEntry;
   quota?: QuotaCardState;
+  /**
+   * The fetched (non-passive) state that drives upstream side reads such as Claude reset
+   * grants, so passive snapshot updates never trigger them. Defaults to `quota`.
+   */
+  fetchedQuota?: QuotaCardState | null;
   resolvedTheme: ResolvedTheme;
   canRefresh: boolean;
   resetting: boolean;
@@ -55,6 +60,7 @@ export function QuotaCard(props: QuotaCardProps) {
   const {
     entry,
     quota,
+    fetchedQuota,
     resolvedTheme,
     canRefresh,
     resetting,
@@ -81,11 +87,12 @@ export function QuotaCard(props: QuotaCardProps) {
 
   const status = quota?.status ?? 'idle';
   const loading = status === 'loading';
+  const sideReadQuota = fetchedQuota === undefined ? quota : (fetchedQuota ?? undefined);
   const claudeReset = useClaudeResetGrants(
     file,
-    entry.type === 'claude' && status !== 'idle',
+    entry.type === 'claude' && (sideReadQuota?.status ?? 'idle') !== 'idle',
     !canRefresh || loading || resetting,
-    quota,
+    sideReadQuota,
     onRefresh
   );
   const providerType =

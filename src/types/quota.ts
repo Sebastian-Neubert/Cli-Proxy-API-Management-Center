@@ -306,6 +306,8 @@ export interface CodexQuotaState {
   rateLimitResetCreditsApplicableAvailableCount?: number | null;
   rateLimitResetCredits?: CodexRateLimitResetCredit[];
   rateLimitResetCreditsError?: string;
+  /** When the shown windows were observed (ISO); compared against passive snapshots. */
+  observedAt?: string | null;
   error?: string;
   errorStatus?: number;
 }

@@ -212,13 +212,20 @@ const fetchClaudeQuota = async (file: AuthFileItem, t: TFunction): Promise<Claud
     throw new Error(t('claude_quota.missing_auth_index'));
   }
 
+  // Stamp the windows when usage arrives, not when the profile read finishes.
+  let observedAt = '';
   const [usageResult, profileResult] = await Promise.allSettled([
-    apiCallApi.request({
-      authIndex,
-      method: 'GET',
-      url: CLAUDE_USAGE_URL,
-      header: { ...CLAUDE_REQUEST_HEADERS, Accept: 'application/json' },
-    }),
+    apiCallApi
+      .request({
+        authIndex,
+        method: 'GET',
+        url: CLAUDE_USAGE_URL,
+        header: { ...CLAUDE_REQUEST_HEADERS, Accept: 'application/json' },
+      })
+      .then((response) => {
+        observedAt = new Date().toISOString();
+        return response;
+      }),
     apiCallApi.request({
       authIndex,
       method: 'GET',
@@ -266,7 +273,7 @@ const fetchClaudeQuota = async (file: AuthFileItem, t: TFunction): Promise<Claud
     windows,
     extraUsage: snapshot.extraUsage,
     dollarWindows,
-    observedAt: new Date().toISOString(),
+    observedAt,
     planType,
   };
 };
