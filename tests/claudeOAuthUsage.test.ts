@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, setSystemTime, spyOn, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -216,6 +216,27 @@ describe('Claude quota usage reads', () => {
       status: 'success',
       stale: false,
     });
+  });
+
+  test('stamps the fetch when usage arrives, not when the slower profile read finishes', async () => {
+    const usageAt = Date.parse('2026-12-06T12:00:00Z');
+    let releaseProfile: () => void = () => {};
+    apiCallApi.request = (request) => {
+      if (request.url === CLAUDE_USAGE_URL) return Promise.resolve(result(200, fixture));
+      return new Promise((resolve) => {
+        releaseProfile = () => resolve(result(200, null));
+      });
+    };
+    setSystemTime(usageAt);
+    try {
+      const pending = CLAUDE_CONFIG.fetchQuota(file, translations.t);
+      await new Promise((resolve) => setImmediate(resolve));
+      setSystemTime(usageAt + 10_000);
+      releaseProfile();
+      expect((await pending).observedAt).toBe(new Date(usageAt).toISOString());
+    } finally {
+      setSystemTime();
+    }
   });
 
   test('keeps dollar-balance recovery after the fixture plan windows have expired', async () => {
