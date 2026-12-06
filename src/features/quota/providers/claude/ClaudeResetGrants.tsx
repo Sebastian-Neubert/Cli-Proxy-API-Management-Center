@@ -53,16 +53,20 @@ export function useClaudeResetGrants(
     setStatus(null);
     if (!enabled || disabled || !sessionActive || !authIndex) return;
     // A remount reuses the read for the same fetched state; a reload after spending reads fresh.
-    const remembered = reload === 0 ? recallResetGrantRead(refreshToken) : undefined;
-    if (remembered) {
+    const restoreRemembered = () => {
+      const remembered = reload === 0 ? recallResetGrantRead(refreshToken) : undefined;
+      if (!remembered) return false;
       if ('status' in remembered) setStatus(remembered.status);
       setMessage('status' in remembered ? '' : remembered.message);
-      return;
-    }
+      return true;
+    };
+    if (restoreRemembered()) return;
     let cancelled = false;
     const sameSession = () => session === apiClient.getConnectionRevision();
     const current = () => !cancelled && version === generation.current && sameSession();
     const cancelRead = scheduleResetGrantRead(() => {
+      // An earlier mount's read may have finished during the delay.
+      if (restoreRemembered()) return;
       void readResetGrantsForCard(authIndex).then(
         (result) => {
           // Remember even after unmount so a remount does not read again.
