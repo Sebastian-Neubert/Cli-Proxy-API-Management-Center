@@ -442,6 +442,8 @@ const fetchCodexQuota = async (file: AuthFileItem, t: TFunction): Promise<CodexQ
     throw createStatusError(getApiCallErrorMessage(result), result.statusCode);
   }
 
+  // Stamp the windows when usage arrives, before the slower reset-credit read.
+  const observedAt = new Date().toISOString();
   const payload = parseCodexUsagePayload(result.body ?? result.bodyText);
   if (!payload) {
     throw new Error(t('codex_quota.empty_windows'));
@@ -475,7 +477,7 @@ const fetchCodexQuota = async (file: AuthFileItem, t: TFunction): Promise<CodexQ
     rateLimitResetCredits: resetCreditsData.credits,
     rateLimitResetCreditsError: resetCreditsData.error,
     windows,
-    observedAt: new Date().toISOString(),
+    observedAt,
   };
 };
 
