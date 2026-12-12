@@ -628,6 +628,8 @@
   grid-column: 2;
   position: relative;
   height: 20px;
+  /* Room for the day labels under the ticks. */
+  margin-bottom: 14px;
   min-width: 0;
 }
 
@@ -640,6 +642,17 @@
   border-left: 1px solid var(--border-color);
   opacity: 0.6;
   pointer-events: none;
+}
+
+.laneTickLabel {
+  position: absolute;
+  top: 27px;
+  left: 3px;
+  font-size: 10px;
+  line-height: 12px;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .laneNow {

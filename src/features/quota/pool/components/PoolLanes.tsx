@@ -12,7 +12,7 @@ import { ToggleSwitch } from '@/components/ui/ToggleSwitch';
 import { formatPercent } from '@/utils/format';
 import { formatRelativeInstant } from '@/utils/quota';
 import { isRuntimeOnlyAuthFile } from '@/features/authFiles/constants';
-import { dayTicks } from '../chartGeometry';
+import { dayTicks, tickStride } from '../chartGeometry';
 import {
   buildAccountLane,
   laneColumns,
@@ -51,6 +51,8 @@ export interface PoolLanesProps {
 const LABEL_CHAR_PX = 6.2;
 /** Margin around the "now" line and reset pins that the reset label keeps clear of. */
 const OBSTACLE_PAD_PERCENT = 0.4;
+/** Room one day label ("Wed 16") needs below the track, gap included. */
+const TICK_LABEL_PX = 44;
 
 const labelStyle = (bar: LaneBar, placement: LabelPlacement): CSSProperties => {
   const right = bar.leftPercent + bar.widthPercent;
@@ -115,9 +117,29 @@ export function PoolLanes({
       }),
     [locale]
   );
+  const dayFormat = useMemo(
+    () => ({
+      weekday: new Intl.DateTimeFormat(locale, { weekday: 'short' }),
+      day: new Intl.DateTimeFormat(locale, { day: 'numeric' }),
+    }),
+    [locale]
+  );
   const rangeMs = Math.max(1, endMs - startMs);
   const toPercent = (tMs: number) => ((tMs - startMs) / rangeMs) * 100;
-  const ticks = dayTicks(startMs, endMs).map(toPercent);
+  // Day ticks; every stride-th one is labeled, like the chart axis, if the label fits.
+  const tickStep = tickStride(trackPx, rangeMs, TICK_LABEL_PX);
+  const ticks = dayTicks(startMs, endMs).map((tMs, index) => {
+    const left = toPercent(tMs);
+    const fits = (left / 100) * trackPx + TICK_LABEL_PX <= trackPx;
+    const date = new Date(tMs);
+    return {
+      left,
+      label:
+        index % tickStep === 0 && fits
+          ? `${dayFormat.weekday.format(date)} ${dayFormat.day.format(date)}`
+          : '',
+    };
+  });
   const nowPercent = nowMs >= startMs && nowMs <= endMs ? toPercent(nowMs) : null;
   const unknown = t('quota_pool.unknown');
   const columns = useMemo(
@@ -338,8 +360,10 @@ export function PoolLanes({
             </div>
 
             <div className={styles.laneTrack}>
-              {ticks.map((left) => (
-                <span key={left} className={styles.laneTick} style={{ left: `${left}%` }} />
+              {ticks.map(({ left, label }) => (
+                <span key={left} className={styles.laneTick} style={{ left: `${left}%` }}>
+                  {label && <span className={styles.laneTickLabel}>{label}</span>}
+                </span>
               ))}
               {nowPercent !== null && (
                 <span className={styles.laneNow} style={{ left: `${nowPercent}%` }} />
