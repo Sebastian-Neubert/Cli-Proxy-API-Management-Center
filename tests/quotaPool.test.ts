@@ -20,12 +20,20 @@ import {
   windowLengthParts,
   windowTone,
 } from '@/features/quota/pool/logic';
-import { PoolAccountCard } from '@/features/quota/pool/components/PoolAccountCard';
-import { PoolRoutingPanel } from '@/features/quota/pool/components/PoolRoutingPanel';
-import { QUOTA_CLASS_KEYS, bindQuotaClasses } from '@/features/quota/types';
+import {
+  buildAccountLane,
+  laneColumns,
+  meterTone,
+  placeBarLabel,
+  projectWindowBars,
+} from '@/features/quota/pool/lanes';
+import { PoolLanes, type PoolLanesProps } from '@/features/quota/pool/components/PoolLanes';
+import { bankedResetsOf, projectBankedResets } from '@/features/quota/pool/bankedResets';
+import type { QuotaWindow } from '@/types/quotaPool';
 import type { AuthFilesResponse } from '@/types/authFile';
 
 const NOW = Date.parse('2026-11-13T12:00:00Z');
+const DAY = 24 * 60 * 60 * 1000;
 
 const CLAUDE_A = {
   id: 'claude-a.json',
@@ -285,8 +293,10 @@ describe('routing preference API', () => {
   test('the pool view never reads the destructive usage queue', () => {
     const sources = [
       'src/services/api/quotaPool.ts',
-      'src/features/quota/pool/QuotaPoolPage.tsx',
+      'src/features/quota/QuotaPage.tsx',
+      'src/features/quota/pool/usePoolData.ts',
       'src/features/quota/pool/logic.ts',
+      'src/features/quota/pool/lanes.ts',
     ].map((path) => readFileSync(path, 'utf8'));
     sources.forEach((source) => expect(source).not.toContain('usage/queue'));
   });
@@ -390,74 +400,306 @@ describe('pool rendering', () => {
     await i18n.changeLanguage(initialLanguage);
   });
 
-  const classes = bindQuotaClasses(
-    Object.fromEntries(QUOTA_CLASS_KEYS.map((key) => [key, key])),
-    'test-host'
-  );
+  const renderLanes = (props: Partial<PoolLanesProps> & Pick<PoolLanesProps, 'accounts'>) =>
+    renderToStaticMarkup(
+      createElement(PoolLanes, {
+        startMs: NOW - 7 * DAY,
+        endMs: NOW + 7 * DAY,
+        nowMs: NOW,
+        color: '#c05621',
+        showEmails: false,
+        pending: new Set<string>(),
+        disableControls: false,
+        onToggle: () => {},
+        expanded: new Set<string>(),
+        onToggleExpanded: () => {},
+        ...props,
+      })
+    );
 
-  test('account card shows windows, cache share and unknown reset', () => {
+  test('a lane shows rank, remaining per window, cache share and the live weekly bar', () => {
     const pool = buildPoolAccounts(
       normalizedFiles(),
       normalizeRoutingPreference(PREFERENCE_PAYLOAD)
     );
-    const html = renderToStaticMarkup(
-      createElement(PoolAccountCard, {
-        account: pool.codex[0],
-        classes,
-        nowMs: NOW,
-        pending: false,
-        disableControls: false,
-        onToggle: () => {},
-      })
-    );
-    expect(html).toContain('primary');
-    expect(html).toContain('7d');
-    expect(html).toContain('80% used');
-    expect(html).toContain('reset unknown');
-    expect(html).toContain('No token usage recorded yet.');
-    expect(html).toContain('aria-label="Enable codex-c.json"');
-
-    const preferred = renderToStaticMarkup(
-      createElement(PoolAccountCard, {
-        account: pool.claude[0],
-        classes,
-        nowMs: NOW,
-        pending: false,
-        disableControls: false,
-        onToggle: () => {},
-      })
-    );
-    expect(preferred).toContain('Preferred');
-    expect(preferred).toContain('#1');
-    expect(preferred).toContain('93.6%');
+    const html = renderLanes({ accounts: pool.claude });
+    expect(html).toContain('#1');
+    expect(html).toContain('Preferred');
+    // Remaining, not used: 5h used 25% and 7d used 60%.
+    expect(html).toContain('75%');
+    expect(html).toContain('40%');
+    // Window names and "Cache" are labelled once in the header row, values sit in the lanes.
+    expect(html).toContain('>Remaining<');
+    expect(html).toContain('>Cache<');
+    expect(html).toContain('93%');
+    expect(html).toMatch(/Nov \d+, [^"]* → Nov 15, /);
+    expect(html).toContain('aria-label="Enable claude-a.json"');
+    // Emails stay masked until the page toggle reveals them.
+    expect(html).not.toContain('a@example.com');
+    expect(renderLanes({ accounts: pool.claude, showEmails: true })).toContain('a@example.com');
   });
 
-  test('routing panel labels the ranking as a preview when soonest-reset is inactive', () => {
-    const preference = normalizeRoutingPreference({
-      ...PREFERENCE_PAYLOAD,
-      strategy: 'round-robin',
-      strategy_active: false,
+  test('a lane without a weekly reset says so instead of drawing bars', () => {
+    const pool = buildPoolAccounts(normalizedFiles(), null);
+    const html = renderLanes({ accounts: pool.codex });
+    expect(html).toContain('Weekly reset not reported yet');
+    expect(html).toContain('20%');
+    expect(html).not.toContain('Details');
+  });
+
+  test('details open the account card inline', () => {
+    const pool = buildPoolAccounts(normalizedFiles(), null);
+    const account = pool.claude[0];
+    const html = renderLanes({
+      accounts: [account],
+      expanded: new Set([account.key]),
+      renderDetails: () => createElement('div', null, 'full card'),
     });
+    expect(html).toContain('aria-expanded="true"');
+    expect(html).toContain('Hide details');
+    expect(html).toContain('full card');
+  });
+});
+
+describe('pool lanes model', () => {
+  const window = (overrides: Partial<QuotaWindow>): QuotaWindow => ({
+    name: '7d',
+    windowMinutes: 7 * 24 * 60,
+    resetAtMs: NOW + 2 * DAY,
+    status: '',
+    usedPercent: 60,
+    ...overrides,
+  });
+
+  test('projects past, live and next occurrences onto the range', () => {
+    const bars = projectWindowBars(window({}), NOW - 7 * DAY, NOW + 7 * DAY, NOW);
+    expect(bars.map((bar) => bar.state)).toEqual(['past', 'live', 'next']);
+    const live = bars[1];
+    expect(live.endMs).toBe(NOW + 2 * DAY);
+    expect(live.remainingPercent).toBe(40);
+    expect(live.usedFillPercent).toBeCloseTo(60);
+    expect(bars[0].remainingPercent).toBeNull();
+    expect(bars[0].leftPercent).toBe(0);
+    expect(bars[2].leftPercent + bars[2].widthPercent).toBeCloseTo(100);
+  });
+
+  test('draws nothing without a reset or length, and drops stale usage', () => {
+    expect(projectWindowBars(window({ resetAtMs: null }), NOW - DAY, NOW + DAY, NOW)).toEqual([]);
+    expect(projectWindowBars(window({ windowMinutes: null }), NOW - DAY, NOW + DAY, NOW)).toEqual(
+      []
+    );
+    const expired = projectWindowBars(window({ resetAtMs: NOW - DAY }), NOW - DAY, NOW + DAY, NOW);
+    expect(expired.every((bar) => bar.remainingPercent === null)).toBe(true);
+  });
+
+  test('a lane draws the long window only', () => {
+    const lane = buildAccountLane(
+      [window({}), window({ name: '5h', windowMinutes: 300 })],
+      NOW - DAY,
+      NOW + DAY,
+      NOW
+    );
+    expect(lane.long?.name).toBe('7d');
+    expect(lane.bars.map((bar) => bar.state)).toEqual(['live']);
+  });
+
+  test('the reset label moves out of the way of the now line', () => {
+    const bar = { leftPercent: 20, widthPercent: 40 }; // 200px..600px on a 1000px track
+    expect(placeBarLabel(bar, [], 120, 1000)).toBe('inside-end');
+    // Now near the bar end: room only on its left.
+    expect(placeBarLabel(bar, [{ leftPercent: 50, widthPercent: 2 }], 120, 1000)).toBe(
+      'inside-start'
+    );
+    // Now in the middle of a short bar: no room inside, so after the bar.
+    expect(
+      placeBarLabel(
+        { leftPercent: 40, widthPercent: 12 },
+        [{ leftPercent: 45, widthPercent: 2 }],
+        120,
+        1000
+      )
+    ).toBe('after');
+    // Bar at the track end: before it.
+    expect(
+      placeBarLabel(
+        { leftPercent: 88, widthPercent: 12 },
+        [{ leftPercent: 93, widthPercent: 2 }],
+        120,
+        1000
+      )
+    ).toBe('before');
+    // A banked reset pin after the bar pushes the label before it.
+    expect(
+      placeBarLabel(
+        { leftPercent: 40, widthPercent: 12 },
+        [
+          { leftPercent: 45, widthPercent: 2 },
+          { leftPercent: 58, widthPercent: 1 },
+        ],
+        120,
+        1000
+      )
+    ).toBe('before');
+    expect(placeBarLabel(bar, [], 120, 0)).toBe('inside-end');
+  });
+
+  test('meter tone follows the status first, then the remaining share', () => {
+    expect(meterTone(window({ status: 'rejected', usedPercent: 10 }))).toBe('limited');
+    expect(meterTone(window({ usedPercent: 85 }))).toBe('warning');
+    expect(meterTone(window({ usedPercent: 100 }))).toBe('limited');
+    expect(meterTone(window({ usedPercent: 10 }))).toBe('ok');
+    expect(meterTone(window({ usedPercent: null }))).toBe('unknown');
+  });
+
+  test('columns list every window name once, shortest window first', () => {
+    const columns = laneColumns([
+      [window({}), window({ name: '5h', windowMinutes: 300 })],
+      [window({ name: '7d_sonnet' }), window({ name: '5h', windowMinutes: 300 })],
+    ]);
+    expect(columns.map((column) => column.name)).toEqual(['5h', '7d', '7d_sonnet']);
+  });
+
+  test('a lane leaves an empty cell for a window it does not report', () => {
+    const base = buildPoolAccounts(normalizedFiles(), null).claude[0];
+    const poolAccountStub = (key: string) => ({ ...base, key, file: { ...base.file, name: key } });
     const html = renderToStaticMarkup(
-      createElement(PoolRoutingPanel, {
-        preference,
-        provider: preference.providers[0],
+      createElement(PoolLanes, {
+        accounts: [
+          { ...poolAccountStub('a'), windows: [window({}), window({ name: '7d_sonnet' })] },
+          { ...poolAccountStub('b'), windows: [window({})] },
+        ],
+        startMs: NOW - 7 * DAY,
+        endMs: NOW + 7 * DAY,
         nowMs: NOW,
+        color: '#c05621',
+        showEmails: false,
+        pending: new Set<string>(),
+        disableControls: false,
+        onToggle: () => {},
+        expanded: new Set<string>(),
+        onToggleExpanded: () => {},
       })
     );
-    expect(html).toContain('What soonest-reset would pick');
-    expect(html).toContain('claude-a.json · a@example.com');
-    expect(html).toContain('reset unknown');
+    // Header + two lanes: 7d in all three rows, 7d_sonnet labelled once and filled once.
+    expect(html.match(/>7d_sonnet</g)?.length).toBe(2);
+  });
 
-    const active = normalizeRoutingPreference(PREFERENCE_PAYLOAD);
-    expect(
+  test('banked resets come from Codex credits and Claude grants, soonest first', () => {
+    const iso = (ms: number) => new Date(ms).toISOString();
+    const codex = bankedResetsOf(
+      'codex',
+      {
+        status: 'success',
+        rateLimitResetCredits: [
+          {
+            id: 'late',
+            status: 'available',
+            grantedAt: iso(NOW - DAY),
+            expiresAt: iso(NOW + 9 * DAY),
+          },
+          { id: 'spent', status: 'used', grantedAt: '', expiresAt: iso(NOW + DAY) },
+          { id: 'soon', status: 'available', grantedAt: '', expiresAt: iso(NOW + 2 * DAY) },
+        ],
+      },
+      null
+    );
+    expect(codex.map((reset) => [reset.id, reset.index, reset.left])).toEqual([
+      ['soon', 3, null],
+      ['late', 1, null],
+    ]);
+    // Only a fetched quota counts; a passive or failed state has no credits.
+    expect(bankedResetsOf('codex', { status: 'idle' }, null)).toEqual([]);
+
+    const grant = (id: string, left: number, endsAt: string | null) => ({
+      id,
+      label: '',
+      resetsTotal: 3,
+      resetsLeft: left,
+      startsAt: null,
+      endsAt,
+      clears: [],
+      paused: false,
+      usableNow: false,
+      useRequiresLimit: true,
+      percentUsed: {},
+    });
+    const claude = bankedResetsOf('claude', undefined, {
+      eligible: true,
+      ineligibleReason: null,
+      atLimit: false,
+      grants: [
+        grant('used-up', 0, iso(NOW + DAY)),
+        grant('open', 2, iso(NOW + 3 * DAY)),
+        grant('no-end', 1, null),
+      ],
+      nextGrantId: null,
+      weeklyResetsAt: null,
+      cooldownUntil: null,
+    });
+    expect(claude.map((reset) => [reset.id, reset.left, reset.total])).toEqual([['open', 2, 3]]);
+    expect(bankedResetsOf('claude', undefined, null)).toEqual([]);
+  });
+
+  test('banked resets split into pins on the range and later expiries', () => {
+    const reset = (id: string, expiresAtMs: number) => ({
+      id,
+      label: '',
+      index: 1,
+      expiresAtMs,
+      grantedAtMs: null,
+      left: null,
+      total: null,
+    });
+    const { marks, later } = projectBankedResets(
+      [reset('expired', NOW - DAY), reset('in', NOW + DAY), reset('out', NOW + 20 * DAY)],
+      NOW - 7 * DAY,
+      NOW + 7 * DAY,
+      NOW
+    );
+    expect(marks.map((mark) => [mark.id, Math.round(mark.leftPercent * 100) / 100])).toEqual([
+      ['in', 57.14],
+    ]);
+    expect(later.map((item) => item.id)).toEqual(['out']);
+  });
+
+  test('a lane pins banked resets on its track with their expiry in the tooltip', async () => {
+    const initialLanguage = i18n.language;
+    await i18n.changeLanguage('en');
+    const account = buildPoolAccounts(normalizedFiles(), null).claude[0];
+    const reset = (id: string, expiresAtMs: number) => ({
+      id,
+      label: 'Spring bonus',
+      index: 1,
+      expiresAtMs,
+      grantedAtMs: null,
+      left: 2,
+      total: 3,
+    });
+    const renderLanes = (props: Partial<PoolLanesProps> & Pick<PoolLanesProps, 'accounts'>) =>
       renderToStaticMarkup(
-        createElement(PoolRoutingPanel, {
-          preference: active,
-          provider: active.providers[0],
+        createElement(PoolLanes, {
+          startMs: NOW - 7 * DAY,
+          endMs: NOW + 7 * DAY,
           nowMs: NOW,
+          color: '#c05621',
+          showEmails: false,
+          pending: new Set<string>(),
+          disableControls: false,
+          onToggle: () => {},
+          expanded: new Set<string>(),
+          onToggleExpanded: () => {},
+          ...props,
         })
-      )
-    ).toContain('Preferred account');
+      );
+    const html = renderLanes({
+      accounts: [account],
+      bankedResets: [[reset('in', NOW + DAY), reset('out', NOW + 20 * DAY)]],
+    });
+    // One pin on the range, one marker for the expiry past it.
+    expect(html.match(/role="img" aria-label="Manual reset/g)?.length).toBe(2);
+    expect(html).toContain('Manual reset · Spring bonus · 2 / 3 resets remaining');
+    expect(html).toContain('Expires: Nov 14');
+    expect(renderLanes({ accounts: [account] })).not.toContain('Manual reset');
+    await i18n.changeLanguage(initialLanguage);
   });
 });

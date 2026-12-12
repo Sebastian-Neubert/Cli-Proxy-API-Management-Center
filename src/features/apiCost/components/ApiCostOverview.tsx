@@ -1,11 +1,11 @@
 /**
- * API cost overview for a loaded report: pricing note, window tiles, daily stacked chart
- * and the per-model / per-credential tables for the selected range.
+ * API cost overview for a loaded report: window tiles, daily stacked chart and one
+ * breakdown table (by model or by credential) for the selected range, plus pricing
+ * source and warnings.
  */
 
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { IconEye, IconEyeOff } from '@/components/ui/icons';
 import type { ResolvedTheme } from '@/types/quota';
 import type { ApiCostReport } from '@/types/apiCost';
 import { formatCompactNumber } from '@/utils/format';
@@ -35,9 +35,14 @@ export interface ApiCostOverviewProps {
   rangeDays: RangeDays;
   onRangeChange: (days: RangeDays) => void;
   resolvedTheme: ResolvedTheme;
+  showEmails: boolean;
+  /** Initially selected breakdown table. */
+  initialTable?: CostTable;
   /** Initial chart width for static rendering. */
   initialWidth?: number;
 }
+
+export type CostTable = 'models' | 'accounts';
 
 export function ApiCostOverview({
   report,
@@ -45,10 +50,12 @@ export function ApiCostOverview({
   rangeDays,
   onRangeChange,
   resolvedTheme,
+  showEmails,
+  initialTable = 'models',
   initialWidth,
 }: ApiCostOverviewProps) {
   const { t, i18n } = useTranslation();
-  const [showEmails, setShowEmails] = useState(false);
+  const [table, setTable] = useState<CostTable>(initialTable);
 
   const { buckets, accounts, pricing } = report;
   const summaries = useMemo(() => windowSummaries(buckets, nowMs), [buckets, nowMs]);
@@ -89,17 +96,6 @@ export function ApiCostOverview({
 
   return (
     <div className={styles.overview}>
-      <p className={styles.note}>{t('api_cost.note')}</p>
-      <p className={styles.pricingMeta}>
-        {t('api_cost.pricing_info', {
-          source: sourceLabel,
-          loaded:
-            pricing.loadedAtMs === null
-              ? t('api_cost.unknown')
-              : dateTimeFormat.format(new Date(pricing.loadedAtMs)),
-          models: pricing.models.toLocaleString(i18n.resolvedLanguage),
-        })}
-      </p>
       {pricing.source === 'embedded' && (
         <div className={styles.warning} role="note">
           {t('api_cost.pricing_embedded_warning')}
@@ -188,43 +184,40 @@ export function ApiCostOverview({
         </div>
       )}
 
-      <section className={styles.card} aria-label={t('api_cost.models_title')}>
+      <section className={styles.card} aria-label={t('api_cost.breakdown_label')}>
         <header className={styles.cardHead}>
-          <h2 className={styles.cardTitle}>
-            {t('api_cost.models_title')}
-            <span className={styles.cardCount}>{rangeText}</span>
-          </h2>
+          <div className={styles.segmented} role="group" aria-label={t('api_cost.breakdown_label')}>
+            {(['models', 'accounts'] as const).map((value) => (
+              <button
+                key={value}
+                type="button"
+                aria-pressed={table === value}
+                onClick={() => setTable(value)}
+              >
+                {t(`api_cost.${value}_title`)}
+              </button>
+            ))}
+          </div>
+          <span className={styles.cardCount}>{rangeText}</span>
         </header>
-        {modelRows.length > 0 ? (
+        {(table === 'models' ? modelRows.length : accountRows.length) === 0 ? (
+          <p className={styles.hint}>{t('api_cost.table_empty')}</p>
+        ) : table === 'models' ? (
           <CostModelTable rows={modelRows} />
         ) : (
-          <p className={styles.hint}>{t('api_cost.table_empty')}</p>
-        )}
-      </section>
-
-      <section className={styles.card} aria-label={t('api_cost.accounts_title')}>
-        <header className={styles.cardHead}>
-          <h2 className={styles.cardTitle}>
-            {t('api_cost.accounts_title')}
-            <span className={styles.cardCount}>{rangeText}</span>
-          </h2>
-          <div className={styles.segmented}>
-            <button
-              type="button"
-              aria-pressed={showEmails}
-              onClick={() => setShowEmails((value) => !value)}
-            >
-              {showEmails ? <IconEyeOff size={14} /> : <IconEye size={14} />}
-              {t('api_cost.show_emails')}
-            </button>
-          </div>
-        </header>
-        {accountRows.length > 0 ? (
           <CostAccountTable rows={accountRows} showEmails={showEmails} />
-        ) : (
-          <p className={styles.hint}>{t('api_cost.table_empty')}</p>
         )}
       </section>
+      <p className={styles.pricingMeta}>
+        {t('api_cost.pricing_info', {
+          source: sourceLabel,
+          loaded:
+            pricing.loadedAtMs === null
+              ? t('api_cost.unknown')
+              : dateTimeFormat.format(new Date(pricing.loadedAtMs)),
+          models: pricing.models.toLocaleString(i18n.resolvedLanguage),
+        })}
+      </p>
     </div>
   );
 }

@@ -48,8 +48,10 @@ export interface PoolOverviewChartProps {
   initialWidth?: number;
 }
 
-const HEIGHT = 300;
-const MARGIN = { top: 34, right: 14, bottom: 28, left: 52 };
+const HEIGHT = 240;
+/** Plot margins; the account lanes below the chart reuse them to share its time axis. */
+export const CHART_MARGIN = { top: 34, right: 14, bottom: 28, left: 52 } as const;
+const MARGIN = CHART_MARGIN;
 
 function useElementWidth(initial: number) {
   const ref = useRef<HTMLDivElement | null>(null);

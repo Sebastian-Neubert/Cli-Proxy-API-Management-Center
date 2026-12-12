@@ -1,7 +1,7 @@
 @use '../../../styles/mixins' as *;
 
 /* ============================================================
- * Quota pool: per-provider summary, routing ranking and account cards.
+ * Subscription pool: per-provider chart card with the account lanes underneath.
  * Same paper/border recipe as the quota cards; telemetry is mono + tabular-nums.
  * ============================================================ */
 
@@ -25,13 +25,6 @@
   color: var(--text-tertiary);
 }
 
-.muted {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--text-tertiary);
-}
-
 .errorBanner {
   font-size: 12.5px;
   line-height: 1.5;
@@ -43,26 +36,7 @@
   overflow-wrap: anywhere;
 }
 
-/* ---------- provider section ---------- */
-
-.provider {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  min-width: 0;
-  padding-top: 8px;
-}
-
-.providerTitle {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  margin: 0;
-  font-size: 18px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
-  color: var(--text-primary);
-}
+/* ---------- provider icon & badges ---------- */
 
 .providerIcon {
   display: inline-flex;
@@ -80,146 +54,6 @@
     height: 16px;
     object-fit: contain;
   }
-}
-
-/* ---------- summary tiles ---------- */
-
-.summary {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
-  gap: 8px;
-  margin: 0;
-}
-
-.summaryTile {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 10px 12px;
-  border-radius: 12px;
-  border: 1px solid var(--border-color);
-  background: color-mix(in srgb, var(--bg-primary) 82%, transparent);
-  min-width: 0;
-}
-
-.summaryLabel {
-  font-size: 11.5px;
-  font-weight: 500;
-  color: var(--text-tertiary);
-}
-
-.summaryValue {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin: 0;
-  font-family: $font-mono;
-  font-size: 15px;
-  font-weight: 650;
-  font-variant-numeric: tabular-nums;
-  color: var(--text-primary);
-}
-
-.summaryDetail {
-  font-size: 11.5px;
-  font-weight: 500;
-  color: var(--text-tertiary);
-}
-
-/* ---------- routing ranking ---------- */
-
-.routing {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 12px 14px;
-  border-radius: 12px;
-  border: 1px solid var(--border-color);
-  background: color-mix(in srgb, var(--bg-primary) 82%, transparent);
-  min-width: 0;
-}
-
-.routingHead {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 4px 10px;
-}
-
-.routingTitle {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text-tertiary);
-}
-
-.routingPreferred {
-  min-width: 0;
-  font-family: $font-mono;
-  font-size: 13px;
-  font-weight: 650;
-  color: var(--text-primary);
-  overflow-wrap: anywhere;
-}
-
-.ranking {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.rankingItem {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto auto;
-  align-items: center;
-  gap: 10px;
-  padding: 5px 8px;
-  border-radius: 8px;
-  font-family: $font-mono;
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-  color: var(--text-secondary);
-
-  @include mobile {
-    grid-template-columns: auto minmax(0, 1fr);
-  }
-}
-
-.rankingPreferred {
-  background: color-mix(in srgb, var(--viz-success) 10%, transparent);
-  color: var(--text-primary);
-}
-
-.rankingUnavailable {
-  opacity: 0.6;
-}
-
-.rankingName {
-  min-width: 0;
-  @include text-ellipsis;
-}
-
-.rankingReset {
-  color: var(--text-tertiary);
-  white-space: nowrap;
-}
-
-.rank {
-  margin-right: 6px;
-  font-family: $font-mono;
-  font-size: 11.5px;
-  font-weight: 650;
-  color: var(--text-tertiary);
-}
-
-/* ---------- badges & status ---------- */
-
-.badges {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: 4px;
 }
 
 .badge {
@@ -244,173 +78,6 @@
 .badgeWarning {
   background: color-mix(in srgb, var(--quota-medium-color) 18%, transparent);
   color: var(--warning-text);
-}
-
-.status {
-  font-size: 11px;
-  font-weight: 600;
-}
-
-.status_ok {
-  color: var(--viz-success);
-}
-
-.status_warning {
-  color: var(--warning-text);
-}
-
-.status_limited {
-  color: var(--viz-failure);
-}
-
-.status_unknown {
-  color: var(--text-quaternary);
-}
-
-/* ---------- account cards ---------- */
-
-.accounts {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-  gap: 12px;
-  align-items: start;
-}
-
-.account {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 15px 16px;
-  border-radius: 14px;
-  border: 1px solid var(--border-color);
-  background: color-mix(in srgb, var(--bg-primary) 82%, transparent);
-  min-width: 0;
-}
-
-.accountDisabled {
-  opacity: 0.65;
-}
-
-.accountHead {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 10px;
-  min-width: 0;
-}
-
-.accountIdentity {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-}
-
-.accountName {
-  min-width: 0;
-  font-family: $font-mono;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text-primary);
-  @include text-ellipsis;
-}
-
-.accountEmail {
-  min-width: 0;
-  font-size: 12px;
-  color: var(--text-tertiary);
-  @include text-ellipsis;
-}
-
-.windows {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.windowLength {
-  margin-left: 6px;
-  font-family: $font-mono;
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--text-tertiary);
-}
-
-.windowReset {
-  font-family: $font-mono;
-  font-size: 11.5px;
-  font-variant-numeric: tabular-nums;
-}
-
-.usage {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding-top: 10px;
-  border-top: 1px solid var(--border-color);
-}
-
-.usageTitle {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text-secondary);
-}
-
-.usageColumns {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-}
-
-.usageColumn {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  min-width: 0;
-}
-
-.usageHead {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 6px;
-}
-
-.usageLabel {
-  font-size: 11.5px;
-  color: var(--text-tertiary);
-}
-
-.usageShare {
-  font-family: $font-mono;
-  font-size: 14px;
-  font-weight: 650;
-  font-variant-numeric: tabular-nums;
-  color: var(--text-primary);
-}
-
-.usageList {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 2px 8px;
-  margin: 0;
-  font-size: 11.5px;
-
-  dt {
-    color: var(--text-tertiary);
-  }
-
-  dd {
-    margin: 0;
-    text-align: right;
-    font-family: $font-mono;
-    font-variant-numeric: tabular-nums;
-    color: var(--text-secondary);
-  }
-}
-
-.usageFailed {
-  color: var(--viz-failure);
 }
 
 /* ---------- subscription usage overview ---------- */
@@ -563,8 +230,8 @@
 
 .overviewStats {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, auto));
-  gap: 6px 28px;
+  grid-template-columns: repeat(5, minmax(0, auto));
+  gap: 6px 24px;
   margin: 0;
 
   @include mobile {
@@ -726,4 +393,440 @@
 
 .overviewLegendNote {
   color: var(--text-tertiary);
+}
+
+/* ---------- account lanes ----------
+ * The columns mirror the chart's plot margins (--lane-left / --lane-right), so a lane's
+ * track spans exactly the chart's time axis above it. */
+
+.lanes {
+  display: flex;
+  flex-direction: column;
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.lane {
+  display: grid;
+  grid-template-columns: var(--lane-left) minmax(0, 1fr) var(--lane-right);
+  column-gap: 0;
+  row-gap: 8px;
+  padding: 12px 0 12px;
+  border-top: 1px solid var(--border-color);
+  min-width: 0;
+}
+
+.laneDisabled .laneInfo > :not(.laneActions),
+.laneDisabled .laneTrack {
+  opacity: 0.55;
+}
+
+.laneRank {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+  align-self: center;
+  padding-right: 10px;
+  text-align: right;
+  font-family: $font-mono;
+  font-size: 11.5px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-tertiary);
+}
+
+.laneInfo {
+  grid-column: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+.laneName {
+  min-width: 0;
+  max-width: 260px;
+  font-family: $font-mono;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  @include text-ellipsis;
+}
+
+.laneEmail,
+.laneEmailMasked {
+  min-width: 0;
+  max-width: 220px;
+  font-size: 12px;
+  color: var(--text-tertiary);
+  @include text-ellipsis;
+}
+
+.laneEmailMasked {
+  user-select: none;
+}
+
+/* Remaining share per window: fixed-width cells, so the same window lines up across lanes
+ * and under its label in the header row. */
+.laneMetrics {
+  display: inline-flex;
+  align-items: center;
+  gap: 22px;
+  margin-left: auto;
+}
+
+.laneMetric {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  width: 92px;
+  font-family: $font-mono;
+  font-size: 11.5px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+  white-space: nowrap;
+  cursor: default;
+}
+
+.laneMetricCache {
+  display: inline-flex;
+  gap: 7px;
+  width: 52px;
+  font-family: $font-mono;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+  cursor: default;
+}
+
+/* Inline window names only on narrow screens, where the header row is hidden. */
+.laneMetricLabel {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* Value on top, its meter underlining it: each meter visibly belongs to its own number. */
+.laneMetricBody {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  font-size: 13px;
+  line-height: 16px;
+}
+
+.laneMeter {
+  position: relative;
+  width: 100%;
+  height: 7px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--text-tertiary) 18%, transparent);
+}
+
+.laneMeterFill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--lane-accent, var(--text-secondary)) 70%, transparent);
+}
+
+.laneMetric_warning {
+  color: var(--warning-text);
+
+  .laneMeterFill {
+    background: var(--quota-medium-color);
+  }
+}
+
+.laneMetric_limited {
+  color: var(--viz-failure);
+
+  .laneMeterFill {
+    background: var(--viz-failure);
+  }
+}
+
+.laneMetric_unknown {
+  color: var(--text-quaternary);
+}
+
+.laneHead {
+  display: grid;
+  grid-template-columns: var(--lane-left) minmax(0, 1fr) var(--lane-right);
+  padding: 2px 0 6px;
+
+  .laneMetric,
+  .laneMetricCache {
+    font-family: $font-family;
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--text-tertiary);
+  }
+
+  .laneMetrics {
+    margin-left: 0;
+  }
+}
+
+.laneHeadTitle {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--text-quaternary);
+}
+
+/* Fixed minimum width, so "Details" vs "Hide details" never shifts the metric columns. */
+.laneActions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  min-width: 156px;
+}
+
+.laneDetailsButton {
+  padding: 2px 9px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--text-secondary);
+  background: transparent;
+  border: 1px solid var(--border-color);
+  border-radius: 7px;
+  cursor: pointer;
+  transition:
+    color var(--dur-hover) var(--ease-out-strong),
+    border-color var(--dur-hover) var(--ease-out-strong);
+
+  &:hover {
+    color: var(--text-primary);
+    border-color: var(--border-hover);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--primary-30);
+    outline-offset: 1px;
+  }
+
+  &[aria-expanded='true'] {
+    color: var(--text-primary);
+    background: var(--bg-tertiary);
+  }
+}
+
+.laneTrack {
+  grid-column: 2;
+  position: relative;
+  height: 20px;
+  min-width: 0;
+}
+
+.laneTick,
+.laneNow {
+  position: absolute;
+  top: -3px;
+  height: 26px;
+  width: 0;
+  border-left: 1px solid var(--border-color);
+  opacity: 0.6;
+  pointer-events: none;
+}
+
+.laneNow {
+  border-left: 1px dashed var(--text-tertiary);
+  opacity: 1;
+  z-index: 2;
+}
+
+.laneBar {
+  position: absolute;
+  top: 0;
+  height: 20px;
+  overflow: hidden;
+  border-radius: 5px;
+  border: 1px solid color-mix(in srgb, var(--text-tertiary) 30%, transparent);
+  background: color-mix(in srgb, var(--text-tertiary) 10%, transparent);
+  box-sizing: border-box;
+}
+
+.laneBarFill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: color-mix(in srgb, var(--text-tertiary) 30%, transparent);
+}
+
+.laneBarLive {
+  border-color: color-mix(in srgb, var(--lane-accent, var(--text-secondary)) 65%, transparent);
+  background: color-mix(in srgb, var(--lane-accent, var(--text-secondary)) 12%, transparent);
+
+  .laneBarFill {
+    background: color-mix(in srgb, var(--lane-accent, var(--text-secondary)) 45%, transparent);
+  }
+}
+
+.laneBarNext {
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--lane-accent, var(--text-secondary)) 45%, transparent);
+  background: transparent;
+}
+
+.laneBarLabel {
+  position: absolute;
+  top: 0;
+  z-index: 4;
+  font-size: 11px;
+  line-height: 20px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.laneEmpty {
+  position: absolute;
+  inset: 0 auto auto 0;
+  font-size: 11.5px;
+  line-height: 20px;
+  color: var(--text-quaternary);
+}
+
+.laneDetails {
+  grid-column: 2;
+  padding-top: 4px;
+  max-width: 520px;
+}
+
+/* Banked reset expiry: an amber pin through the weekly bar, diamond head on top. */
+.laneBankedReset {
+  position: absolute;
+  z-index: 3;
+  top: -9px;
+  bottom: 0;
+  width: 12px;
+  transform: translateX(-50%);
+  cursor: help;
+
+  &::before {
+    content: '';
+    position: absolute;
+    top: 3px;
+    bottom: 0;
+    left: 5px;
+    width: 2px;
+    border-radius: 1px;
+    background: var(--amber-color);
+    box-shadow: 0 0 0 1px var(--bg-primary);
+  }
+
+  &::after {
+    content: '';
+    position: absolute;
+    top: -2px;
+    left: 2px;
+    width: 8px;
+    height: 8px;
+    transform: rotate(45deg);
+    border-radius: 1px;
+    background: var(--amber-color);
+    box-shadow: 0 0 0 1.5px var(--bg-primary);
+  }
+
+  &:hover::before {
+    left: 4px;
+    width: 4px;
+  }
+}
+
+/* Banked resets expiring after the visible range: an amber arrow past the track end. */
+.laneBankedResetLater {
+  position: absolute;
+  z-index: 3;
+  top: 50%;
+  right: -12px;
+  width: 0;
+  height: 0;
+  transform: translateY(-50%);
+  border-top: 5px solid transparent;
+  border-bottom: 5px solid transparent;
+  border-left: 7px solid var(--amber-color);
+  cursor: help;
+
+  &::after {
+    content: '';
+    position: absolute;
+    inset: -8px -4px -8px -12px;
+  }
+}
+
+.legendBankedReset {
+  position: relative;
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin: 0 3px;
+  transform: rotate(45deg);
+  border-radius: 1px;
+  background: var(--amber-color);
+}
+
+.legendSwatch {
+  display: inline-block;
+  width: 18px;
+  height: 10px;
+  border-radius: 3px;
+  border: 1px solid color-mix(in srgb, var(--text-tertiary) 30%, transparent);
+  box-sizing: border-box;
+}
+
+@include mobile {
+  .laneHead {
+    display: none;
+  }
+
+  .laneMetrics {
+    flex-wrap: wrap;
+    gap: 4px 14px;
+    margin-left: 0;
+  }
+
+  .laneMetric {
+    width: auto;
+  }
+
+  .laneMetricBody {
+    width: 64px;
+  }
+
+  .laneMetricCache {
+    width: auto;
+  }
+
+  .laneMetricLabel {
+    position: static;
+    width: auto;
+    height: auto;
+    overflow: visible;
+    clip: auto;
+    font-family: $font-family;
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--text-tertiary);
+  }
+
+  .laneActions {
+    min-width: 0;
+    margin-left: auto;
+  }
+
+  .laneName,
+  .laneEmail,
+  .laneEmailMasked {
+    max-width: 100%;
+  }
 }

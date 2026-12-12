@@ -6,8 +6,6 @@ import { AuthFilesOAuthExcludedEditPage } from '@/pages/AuthFilesOAuthExcludedEd
 import { AuthFilesOAuthModelAliasEditPage } from '@/pages/AuthFilesOAuthModelAliasEditPage';
 import { OAuthPage } from '@/features/oauth/OAuthPage';
 import { QuotaPage } from '@/features/quota/QuotaPage';
-import { QuotaPoolPage } from '@/features/quota/pool/QuotaPoolPage';
-import { ApiCostPage } from '@/features/apiCost/ApiCostPage';
 import { RoutingPage } from '@/features/routing/RoutingPage';
 import { PluginResourcePage } from '@/features/plugins/PluginResourcePage';
 import { PluginsPage } from '@/features/plugins/PluginsPage';
@@ -32,8 +30,9 @@ const createMainRoutes = (supportsPlugin: boolean) => [
   { path: '/oauth', element: <OAuthPage /> },
   { path: '/routing', element: <RoutingPage /> },
   { path: '/quota', element: <QuotaPage /> },
-  { path: '/quota-pool', element: <QuotaPoolPage /> },
-  { path: '/api-cost', element: <ApiCostPage /> },
+  // The pool and cost pages were merged into the quota page.
+  { path: '/quota-pool', element: <Navigate to="/quota" replace /> },
+  { path: '/api-cost', element: <Navigate to="/quota" replace /> },
   ...(supportsPlugin
     ? [
         { path: '/plugin-pages/:pluginId/:menuIndex', element: <PluginResourcePage /> },
