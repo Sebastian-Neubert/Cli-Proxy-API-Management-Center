@@ -87,13 +87,14 @@ export function PoolLanes({
   const { t, i18n } = useTranslation();
   const locale = i18n.resolvedLanguage;
   // Track width in pixels, so the reset label can be placed where it actually fits.
+  // Measured on a rendered track: narrow screens drop the chart-aligned side columns.
   const listRef = useRef<HTMLUListElement>(null);
   const [trackPx, setTrackPx] = useState(0);
   useEffect(() => {
     const list = listRef.current;
     if (!list || typeof ResizeObserver === 'undefined') return;
     const measure = () =>
-      setTrackPx(Math.max(0, list.clientWidth - CHART_MARGIN.left - CHART_MARGIN.right));
+      setTrackPx(list.querySelector<HTMLElement>(`.${styles.laneTrack}`)?.clientWidth ?? 0);
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(list);
