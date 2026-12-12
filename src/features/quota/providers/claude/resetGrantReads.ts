@@ -48,7 +48,8 @@ export function createResetGrantReader(
 export const readResetGrantsForCard = createResetGrantReader();
 
 export type ResetGrantCardRead =
-  { status: AnthropicResetGrantStatus } | { message: 'rate_limited' | 'read_error' };
+  | { status: AnthropicResetGrantStatus }
+  | { message: 'rate_limited' | 'read_error' };
 
 /**
  * Outcome of the automatic card read per fetched quota state, success or failure.

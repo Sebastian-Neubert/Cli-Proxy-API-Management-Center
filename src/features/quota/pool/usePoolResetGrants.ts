@@ -34,7 +34,11 @@ export function usePoolResetGrants(
     const reads = accounts.flatMap((account) => {
       if (account.provider !== 'claude' || account.file.disabled) return [];
       const state = quotaByKey[getQuotaCacheKey(account.file)] as { status?: string } | undefined;
-      if (state?.status !== 'success' || recallResetGrantRead(state)) return [];
+      // Same eligibility as the card: any finished fetch, failed ones included.
+      const status = state?.status ?? 'idle';
+      if (!state || status === 'idle' || status === 'loading' || recallResetGrantRead(state)) {
+        return [];
+      }
       const authIndex = normalizeAuthIndex(account.file.auth_index ?? account.file.authIndex);
       return authIndex ? [{ state, authIndex }] : [];
     });

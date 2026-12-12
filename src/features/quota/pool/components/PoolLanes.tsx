@@ -312,7 +312,8 @@ export function PoolLanes({
               </span>
 
               <span className={styles.laneActions}>
-                {renderDetails && (
+                {/* Disabled credentials have no quota card to show. */}
+                {renderDetails && enabled && (
                   <button
                     type="button"
                     className={styles.laneDetailsButton}

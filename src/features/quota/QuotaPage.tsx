@@ -191,26 +191,36 @@ export function QuotaPage() {
 
   // Background re-read without skeleton or error banner. It never bumps the request id,
   // so it cannot invalidate a running loadFiles; any loadFiles started meanwhile wins.
-  // Only one runs at a time, so an older response cannot land after a newer one.
+  // Only one runs at a time, so an older response cannot land after a newer one. A call
+  // during a read queues one more read, so a toggle never keeps the pre-toggle list.
   const silentRefreshPending = useRef(false);
+  const silentRefreshQueued = useRef(false);
   const refreshFilesSilently = useCallback(async () => {
-    if (connectionStatus !== 'connected' || silentRefreshPending.current) return;
+    if (connectionStatus !== 'connected') return;
+    if (silentRefreshPending.current) {
+      silentRefreshQueued.current = true;
+      return;
+    }
     silentRefreshPending.current = true;
-    const requestId = listRequestRef.current;
     try {
-      const data = await authFilesApi.list();
-      if (
-        requestId !== listRequestRef.current ||
-        sessionGeneration !== useQuotaStore.getState().cacheGeneration
-      ) {
-        return;
-      }
-      setFiles(data?.files || []);
-      setFilesAtMs(Date.now());
-      setFilesGeneration(sessionGeneration);
-      setError('');
-    } catch {
-      // Keep the current list; the next poll retries.
+      do {
+        silentRefreshQueued.current = false;
+        const requestId = listRequestRef.current;
+        try {
+          const data = await authFilesApi.list();
+          if (
+            requestId === listRequestRef.current &&
+            sessionGeneration === useQuotaStore.getState().cacheGeneration
+          ) {
+            setFiles(data?.files || []);
+            setFilesAtMs(Date.now());
+            setFilesGeneration(sessionGeneration);
+            setError('');
+          }
+        } catch {
+          // Keep the current list; the next poll retries.
+        }
+      } while (silentRefreshQueued.current);
     } finally {
       silentRefreshPending.current = false;
     }
