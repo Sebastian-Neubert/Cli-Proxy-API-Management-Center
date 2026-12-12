@@ -229,7 +229,8 @@ describe('api cost API', () => {
     [
       'src/services/api/apiCost.ts',
       'src/features/apiCost/aggregate.ts',
-      'src/features/apiCost/ApiCostPage.tsx',
+      'src/features/apiCost/useApiCost.ts',
+      'src/features/apiCost/components/ApiCostSection.tsx',
       'src/features/apiCost/components/ApiCostOverview.tsx',
       'src/features/apiCost/components/CostDailyChart.tsx',
       'src/features/apiCost/components/CostTables.tsx',
@@ -459,7 +460,7 @@ describe('overview rendering', () => {
     unpricedModels: [{ model: 'some-new-model', requests: 3 }],
   };
 
-  const render = (rangeDays: 7 | 30 = 30) =>
+  const render = (rangeDays: 7 | 30 = 30, initialTable: 'models' | 'accounts' = 'models') =>
     renderToStaticMarkup(
       createElement(ApiCostOverview, {
         report,
@@ -467,6 +468,8 @@ describe('overview rendering', () => {
         rangeDays,
         onRangeChange: () => {},
         resolvedTheme: 'light',
+        showEmails: false,
+        initialTable,
         initialWidth: 900,
       })
     );
@@ -480,18 +483,21 @@ describe('overview rendering', () => {
     expect(html).toContain('42 requests');
     expect(html).toContain('<svg');
     expect(html).toContain('aria-pressed="true"');
+    // One breakdown card switches between the model and the credential table.
     expect(html).toContain('By model');
     expect(html).toContain('By credential');
     expect(html).toContain('gpt-6');
-    expect(html).toContain('removed');
     expect(html).toContain('built-in snapshot');
     expect(html).toContain('fetch failed');
     expect(html).toContain('some-new-model');
     expect(html).toContain('5,994 models');
-    expect(html).toContain('al•••');
-    expect(html).not.toContain('alice@example.com');
-    expect(html).toContain('go•••');
-    expect(html).not.toContain('gone.json');
+
+    const accounts = render(30, 'accounts');
+    expect(accounts).toContain('removed');
+    expect(accounts).toContain('al•••');
+    expect(accounts).not.toContain('alice@example.com');
+    expect(accounts).toContain('go•••');
+    expect(accounts).not.toContain('gone.json');
   });
 
   test('lists only the unpriced models of the selected range', () => {

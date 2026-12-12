@@ -1,18 +1,22 @@
 /**
- * 额度查询页：提供商 tabs + 统一卡网格。
+ * Quota & cost page: the Claude/Codex subscription pool (pooled chart with one lane per
+ * account on the same time axis), the card workbench for every other quota-capable
+ * credential, and the API cost estimate.
  *
- * 保留的行为契约（重设计不改）：
- * - 现有提供商保持点击加载；Devin 首次可见时主动查询一次，不轮询；
- * - Codex/Claude cards also show the proxy's passive quota snapshots; while the tab is
- *   visible the credential list is re-read every 30s (no upstream calls);
- * - cacheGeneration 会话隔离 + request-id 去重（见 useQuotaBatchLoader）；
- * - 文件列表变化后按 provider 剪枝额度缓存（已删文件不残留）；
- * - useHeaderRefresh 单槽位：本页唯一注册者，全局刷新 = 重取文件列表。
+ * Behaviour contracts kept from the separate pages:
+ * - providers load on click; Devin queries once when first visible and never polls;
+ * - Codex/Claude show the proxy's passive quota snapshots; while the tab is visible the
+ *   credential list is re-read every 30s (no upstream calls);
+ * - cacheGeneration session isolation + request-id dedupe (see useQuotaBatchLoader);
+ * - the quota cache is pruned per provider once the file list settles;
+ * - useHeaderRefresh is a single slot: this page is its only registrant, and the global
+ *   refresh reloads credentials, routing preference, quota history and cost.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { authFilesApi } from '@/services/api';
+import { apiClient } from '@/services/api/client';
 import { Button } from '@/components/ui/Button';
 import { CardLayoutSwitch } from '@/components/ui/CardLayoutSwitch';
 import { EmptyState } from '@/components/ui/EmptyState';
@@ -25,10 +29,18 @@ import { useHeaderRefresh } from '@/hooks/useHeaderRefresh';
 import { useInterval } from '@/hooks/useInterval';
 import { useNow } from '@/hooks/useNow';
 import { useRevealGroup } from '@/hooks/motion';
-import { useAuthStore, useQuotaStore, useThemeStore } from '@/stores';
+import { useAuthStore, useNotificationStore, useQuotaStore, useThemeStore } from '@/stores';
 import type { AuthFileItem, ResolvedTheme } from '@/types';
 import { getQuotaCacheKey } from '@/utils/quota/identity';
+import {
+  getAuthFileIcon,
+  getThemeSurfaceIconBackground,
+  getTypeLabel,
+  isThemeSurfaceIconProvider,
+} from '@/features/authFiles/constants';
 import { ProviderTabs } from '@/features/authFiles/components/ProviderTabs';
+import { ApiCostSection } from '@/features/apiCost/components/ApiCostSection';
+import { useApiCost } from '@/features/apiCost/useApiCost';
 import { QuotaHeader } from './components/QuotaHeader';
 import { QuotaCard } from './components/QuotaCard';
 import { QuotaTimeline } from './components/QuotaTimeline';
@@ -65,9 +77,21 @@ import { useQuotaActions } from './hooks/useQuotaActions';
 import { useQuotaBatchLoader } from './hooks/useQuotaBatchLoader';
 import { withPassiveQuota } from './passiveQuota';
 import { readQuotaUiState, writeQuotaUiState } from './uiState';
+import { PoolOverview } from './pool/components/PoolOverview';
+import {
+  POOL_PROVIDERS,
+  buildPoolAccounts,
+  poolAccountKey,
+  type PoolAccount,
+  type PoolProvider,
+} from './pool/logic';
+import { usePoolData } from './pool/usePoolData';
+import { usePoolResetGrants } from './pool/usePoolResetGrants';
+import { bankedResetsOf } from './pool/bankedResets';
+import poolStyles from './pool/QuotaPoolPage.module.scss';
+import headerStyles from './components/QuotaHeader.module.scss';
 import styles from './QuotaPage.module.scss';
 
-const TAB_IDS: string[] = ['all', ...QUOTA_TAB_ORDER];
 const SKELETON_CARD_COUNT = 6;
 /** Re-reads `GET /credentials` for passive quota snapshots; never calls upstream. */
 const PASSIVE_QUOTA_POLL_MS = 30_000;
@@ -81,10 +105,24 @@ const isPageVisible = () =>
  */
 const displayNameFor = (name: string) => name;
 
+const errorMessage = (error: unknown, fallback: string): string =>
+  error instanceof Error && error.message ? error.message : fallback;
+
+function SectionHead({ title, hint }: { title: string; hint?: ReactNode }) {
+  return (
+    <header className={styles.sectionHead}>
+      <h2 className={styles.sectionTitle}>{title}</h2>
+      {hint && <p className={styles.sectionHint}>{hint}</p>}
+    </header>
+  );
+}
+
 export function QuotaPage() {
   const { t } = useTranslation();
   const connectionStatus = useAuthStore((state) => state.connectionStatus);
   const resolvedTheme: ResolvedTheme = useThemeStore((state) => state.resolvedTheme);
+  const showNotification = useNotificationStore((state) => state.showNotification);
+  const nowMs = useNow();
 
   const [files, setFiles] = useState<AuthFileItem[]>([]);
   // When the file list was received; elapsed passive windows are judged against it.
@@ -100,13 +138,18 @@ export function QuotaPage() {
   const [layout, setLayout] = useState<CardLayout>(() => readCardLayout(QUOTA_CARD_LAYOUT_KEY));
   // Compact cards the user opened to full size; not persisted.
   const [expandedCards, setExpandedCards] = useState<ReadonlySet<string>>(() => new Set());
+  const [showEmails, setShowEmails] = useState(false);
+  const [pendingToggles, setPendingToggles] = useState<ReadonlySet<string>>(() => new Set());
   const searchInputRef = useRef<HTMLInputElement>(null);
-  // 页头 + tabs 的入场级联（标题 → meta → 动作 → tabs，级差 70ms）
+  // Entrance cascade for header + tabs (title, meta, actions, tabs; 70ms apart).
   const revealRef = useRevealGroup<HTMLDivElement>();
 
   const disableControls = connectionStatus !== 'connected';
+  const connected = connectionStatus === 'connected';
+  const pool = usePoolData(connected);
+  const cost = useApiCost(connected);
 
-  /* ---------- 文件列表 ---------- */
+  /* ---------- credential list ---------- */
 
   const sessionGeneration = useQuotaStore((state) => state.cacheGeneration);
   const [filesGeneration, setFilesGeneration] = useState<number | null>(null);
@@ -139,30 +182,45 @@ export function QuotaPage() {
     }
   }, [connectionStatus, sessionGeneration, t]);
 
-  useHeaderRefresh(loadFiles);
+  const { load: loadPool, loadPreference } = pool;
+  const { load: loadCost } = cost;
+  const refreshEverything = useCallback(async () => {
+    await Promise.all([loadFiles(), loadPool(), loadCost()]);
+  }, [loadFiles, loadPool, loadCost]);
+  useHeaderRefresh(refreshEverything);
 
   // Background re-read without skeleton or error banner. It never bumps the request id,
   // so it cannot invalidate a running loadFiles; any loadFiles started meanwhile wins.
-  // Only one runs at a time, so an older response cannot land after a newer one.
+  // Only one runs at a time, so an older response cannot land after a newer one. A call
+  // during a read queues one more read, so a toggle never keeps the pre-toggle list.
   const silentRefreshPending = useRef(false);
+  const silentRefreshQueued = useRef(false);
   const refreshFilesSilently = useCallback(async () => {
-    if (connectionStatus !== 'connected' || silentRefreshPending.current) return;
+    if (connectionStatus !== 'connected') return;
+    if (silentRefreshPending.current) {
+      silentRefreshQueued.current = true;
+      return;
+    }
     silentRefreshPending.current = true;
-    const requestId = listRequestRef.current;
     try {
-      const data = await authFilesApi.list();
-      if (
-        requestId !== listRequestRef.current ||
-        sessionGeneration !== useQuotaStore.getState().cacheGeneration
-      ) {
-        return;
-      }
-      setFiles(data?.files || []);
-      setFilesAtMs(Date.now());
-      setFilesGeneration(sessionGeneration);
-      setError('');
-    } catch {
-      // Keep the current list; the next poll retries.
+      do {
+        silentRefreshQueued.current = false;
+        const requestId = listRequestRef.current;
+        try {
+          const data = await authFilesApi.list();
+          if (
+            requestId === listRequestRef.current &&
+            sessionGeneration === useQuotaStore.getState().cacheGeneration
+          ) {
+            setFiles(data?.files || []);
+            setFilesAtMs(Date.now());
+            setFilesGeneration(sessionGeneration);
+            setError('');
+          }
+        } catch {
+          // Keep the current list; the next poll retries.
+        }
+      } while (silentRefreshQueued.current);
     } finally {
       silentRefreshPending.current = false;
     }
@@ -175,8 +233,8 @@ export function QuotaPage() {
     };
   }, [loadFiles]);
 
-  /* ---------- 额度缓存 ----------
-   * 排在归类/排序之前：「最快恢复优先」要读它算排序键。 */
+  /* ---------- quota cache ----------
+   * Read before classifying/sorting: "soonest recovery" derives its sort key from it. */
 
   const antigravityQuota = useQuotaStore((state) => state.antigravityQuota);
   const claudeQuota = useQuotaStore((state) => state.claudeQuota);
@@ -211,14 +269,35 @@ export function QuotaPage() {
     ]
   );
 
-  /* ---------- 归类 / 过滤 / 排序 / 分页 ---------- */
+  /* ---------- classify / filter / sort / paginate ---------- */
 
-  // 只在「最快恢复优先」下订阅分钟时钟。默认序下不门控的话，pageItems 每分钟
-  // 换一次身份，会反复空转下面那个「刷新全部」的 loading 下降沿 effect。
-  const tick = useNow(sortMode !== 'default');
-  const sortNow = sortMode === 'default' ? 0 : tick;
+  // The sort key reads the minute clock only for "soonest recovery". Otherwise pageItems
+  // would change identity every minute and keep re-running the "refresh all" effect below.
+  const sortNow = sortMode === 'default' ? 0 : nowMs;
 
   const entries = useMemo(() => classifyQuotaFiles(files), [files]);
+
+  // Claude/Codex accounts live in the pool section; the card workbench shows the rest.
+  const poolAccounts = useMemo(
+    () => buildPoolAccounts(files, pool.preference),
+    [files, pool.preference]
+  );
+  const poolProviders = POOL_PROVIDERS.filter((provider) => poolAccounts[provider].length > 0);
+  const poolEntryByKey = useMemo(() => {
+    const byKey = new Map<string, QuotaFileEntry>();
+    const poolKeys = new Set(
+      POOL_PROVIDERS.flatMap((provider) => poolAccounts[provider].map((account) => account.key))
+    );
+    entries.forEach((entry) => {
+      const key = poolAccountKey(entry.file);
+      if (poolKeys.has(key)) byKey.set(key, entry);
+    });
+    return byKey;
+  }, [entries, poolAccounts]);
+  const workbenchEntries = useMemo(
+    () => entries.filter((entry) => !poolEntryByKey.has(poolAccountKey(entry.file))),
+    [entries, poolEntryByKey]
+  );
 
   // Card states with passive snapshots applied, computed once per list or cache change
   // so unchanged cards keep their state identity.
@@ -242,7 +321,13 @@ export function QuotaPage() {
     },
     [quotaByCard, quotaByType]
   );
-  const tabCounts = useMemo(() => buildTabCounts(entries), [entries]);
+  const tabCounts = useMemo(() => buildTabCounts(workbenchEntries), [workbenchEntries]);
+  const tabIds = useMemo(
+    () => ['all', ...QUOTA_TAB_ORDER.filter((type) => (tabCounts[type] ?? 0) > 0)],
+    [tabCounts]
+  );
+  // A remembered tab whose credentials all moved to the pool falls back to "all".
+  const activeTab: QuotaTabId = tabIds.includes(tab) ? tab : 'all';
   // Account-level settings span every page and tab, so count over all entries.
   const codexCreditOverageCounts = useMemo(
     () =>
@@ -252,8 +337,8 @@ export function QuotaPage() {
     [entries]
   );
   const filteredEntries = useMemo(
-    () => filterEntriesBySearch(filterEntriesByTab(entries, tab), search),
-    [entries, tab, search]
+    () => filterEntriesBySearch(filterEntriesByTab(workbenchEntries, activeTab), search),
+    [workbenchEntries, activeTab, search]
   );
   const handleSearchChange = useCallback((value: string) => {
     setSearch(value);
@@ -264,7 +349,7 @@ export function QuotaPage() {
     (entry: QuotaFileEntry) => nextRecoveryMs(entry.type, getQuota(entry), sortNow),
     [getQuota, sortNow]
   );
-  // 排序在分页之前：否则「最快恢复」只在当前页内成立。
+  // Sort before paginating, otherwise "soonest recovery" would only hold within a page.
   const sortedEntries = useMemo(
     () => sortQuotaEntries(filteredEntries, sortMode, resolveNextRecovery),
     [filteredEntries, sortMode, resolveNextRecovery]
@@ -317,7 +402,7 @@ export function QuotaPage() {
     return { loadedCount: loaded, attentionCount: attention };
   }, [entries, getQuota]);
 
-  // 剪枝：文件列表落定后，各 provider 缓存只保留仍存在的凭证
+  // Prune: once the file list settles, each provider cache keeps only existing credentials.
   useEffect(() => {
     if (loading || error || filesGeneration !== sessionGeneration) return;
     const survivorsByType = new Map<QuotaProviderType, Set<string>>(
@@ -338,7 +423,7 @@ export function QuotaPage() {
     });
   }, [entries, error, filesGeneration, loading, sessionGeneration]);
 
-  /* ---------- 加载与操作 ---------- */
+  /* ---------- loading and actions ---------- */
 
   const { batchLoading, loadQuota } = useQuotaBatchLoader();
   const { resettingQuotaName, refreshQuota, resetQuota } = useQuotaActions(disableControls);
@@ -346,12 +431,16 @@ export function QuotaPage() {
   const pendingRefreshRef = useRef<number | null>(null);
   const prevLoadingRef = useRef(loading);
 
-  // 刷新全部：先重取文件列表，待其落定（loading 下降沿）再批量拉当前页额度
+  // Refresh all: reload the file list, routing, history and cost; once the list settles
+  // (falling edge of loading) batch-load live quota for the pool and the current page.
   const handleRefreshAll = useCallback(() => {
     if (disableControls) return;
     pendingRefreshRef.current = sessionGeneration;
     void loadFiles();
-  }, [disableControls, loadFiles, sessionGeneration]);
+    void loadPool();
+    void loadCost();
+  }, [disableControls, loadFiles, loadPool, loadCost, sessionGeneration]);
+  const poolEntries = useMemo(() => Array.from(poolEntryByKey.values()), [poolEntryByKey]);
 
   useEffect(() => {
     const wasLoading = prevLoadingRef.current;
@@ -375,9 +464,18 @@ export function QuotaPage() {
         disableControls
       )
     ) {
-      void loadQuota(pageItems);
+      void loadQuota([...poolEntries, ...pageItems]);
     }
-  }, [disableControls, error, filesGeneration, loading, loadQuota, pageItems, sessionGeneration]);
+  }, [
+    disableControls,
+    error,
+    filesGeneration,
+    loading,
+    loadQuota,
+    pageItems,
+    poolEntries,
+    sessionGeneration,
+  ]);
 
   useDevinQuotaAutoLoad(
     pageItems,
@@ -411,10 +509,10 @@ export function QuotaPage() {
     if (becameVisible && canPoll) void refreshFilesSilently();
   }, [canPoll, pageVisible, refreshFilesSilently]);
 
-  /* ---------- 首屏卡片一次性级联入场 ----------
-   * 首批数据渲染后立即翻转 cardsAnimated；已挂载的卡片在挂载时捕获过自己的
-   * 延迟（QuotaCard 内 useState 初始化），后续切 tab/翻页/刷新新挂载的卡片
-   * 拿到 null —— 不重播。 */
+  /* ---------- one-time card entrance cascade ----------
+   * cardsAnimated flips right after the first data render. Mounted cards captured their
+   * delay at mount (useState in QuotaCard); cards mounted later by tab switches, paging
+   * or refreshes get null and do not replay it. */
 
   const [cardsAnimated, setCardsAnimated] = useState(false);
   const enableCardEntrance = !cardsAnimated && !loading && pageItems.length > 0;
@@ -429,11 +527,72 @@ export function QuotaPage() {
     return Math.round((index / (pageItems.length - 1)) * CARD_ENTRANCE_BUDGET_MS);
   };
 
-  /* ---------- 渲染 ---------- */
+  /* ---------- pool actions ---------- */
+
+  const handleToggle = useCallback(
+    async (account: PoolAccount, enabled: boolean) => {
+      const { file, key } = account;
+      if (pendingToggles.has(key)) return;
+      const revision = apiClient.getConnectionRevision();
+      setPendingToggles((previous) => new Set(previous).add(key));
+      try {
+        await authFilesApi.setStatus(
+          file.name,
+          !enabled,
+          String(file.authIndex ?? '').trim() || undefined
+        );
+        if (revision !== apiClient.getConnectionRevision()) return;
+        showNotification(
+          enabled
+            ? t('auth_files.status_enabled_success', { name: file.name })
+            : t('auth_files.status_disabled_success', { name: file.name }),
+          'success'
+        );
+      } catch (err: unknown) {
+        if (revision !== apiClient.getConnectionRevision()) return;
+        showNotification(
+          t('quota_pool.toggle_failed', {
+            name: file.name,
+            message: errorMessage(err, t('common.unknown_error')),
+          }),
+          'error'
+        );
+      } finally {
+        setPendingToggles((previous) => {
+          const next = new Set(previous);
+          next.delete(key);
+          return next;
+        });
+      }
+      if (revision === apiClient.getConnectionRevision()) {
+        await Promise.all([refreshFilesSilently(), loadPreference()]);
+      }
+    },
+    [loadPreference, pendingToggles, refreshFilesSilently, showNotification, t]
+  );
+
+  const renderProviderIcon = (provider: PoolProvider) => {
+    const iconSrc = getAuthFileIcon(provider, resolvedTheme);
+    return (
+      <span
+        className={poolStyles.providerIcon}
+        style={
+          isThemeSurfaceIconProvider(provider)
+            ? { background: getThemeSurfaceIconBackground(resolvedTheme) }
+            : undefined
+        }
+      >
+        {iconSrc ? <img src={iconSrc} alt="" /> : getTypeLabel(t, provider).slice(0, 1)}
+      </span>
+    );
+  };
+
+  /* ---------- render ---------- */
 
   const cardKey = (entry: QuotaFileEntry) => `${entry.type}:${getQuotaCacheKey(entry.file)}`;
-  const renderCard = (entry: QuotaFileEntry, index: number) => {
+  const renderCard = (entry: QuotaFileEntry, index: number | null) => {
     const key = cardKey(entry);
+    const glance = index !== null && layout === 'compact' ? !expandedCards.has(key) : undefined;
     return (
       <QuotaCard
         key={key}
@@ -443,13 +602,13 @@ export function QuotaPage() {
         resolvedTheme={resolvedTheme}
         canRefresh={canUseActions && !entry.file.disabled}
         resetting={resettingQuotaName === getQuotaCacheKey(entry.file)}
-        entranceDelayMs={cardEntranceDelay(index)}
+        entranceDelayMs={index === null ? null : cardEntranceDelay(index)}
         creditOverageSharedCount={
           entry.type === 'codex'
             ? codexCreditOverageCounts.get(codexCreditOverageKey(entry.file) ?? '')
             : undefined
         }
-        glance={layout === 'compact' ? !expandedCards.has(key) : undefined}
+        glance={glance}
         onToggleGlance={() => toggleExpandedCard(key)}
         onRefresh={() => void refreshQuota(entry.file, QUOTA_ADAPTERS[entry.type])}
         onReset={() => resetQuota(entry.file, QUOTA_ADAPTERS[entry.type])}
@@ -457,7 +616,42 @@ export function QuotaPage() {
     );
   };
 
+  const resetGrantsFor = usePoolResetGrants(poolAccounts.claude, claudeQuota);
+  const bankedResetsFor = (account: PoolAccount) =>
+    bankedResetsOf(
+      account.provider,
+      quotaByType[account.provider][getQuotaCacheKey(account.file)],
+      account.provider === 'claude' ? resetGrantsFor(account) : null
+    );
+
+  const renderPoolDetails = (account: PoolAccount) => {
+    const entry = poolEntryByKey.get(account.key);
+    return entry ? renderCard(entry, null) : null;
+  };
+
   const isEmpty = !loading && filteredEntries.length === 0;
+  const poolVisible = poolProviders.length > 0;
+  // With the pool on screen, an empty workbench (no other credentials) is simply hidden.
+  const workbenchVisible = !poolVisible || workbenchEntries.length > 0;
+  const { preference } = pool;
+  const rebindMode = preference?.sessionAffinityRebindOn || 'any';
+  const headerMeta: ReactNode[] = preference
+    ? [
+        <span
+          key="strategy"
+          className={preference.strategyActive ? headerStyles.metaLoaded : headerStyles.metaMuted}
+        >
+          {t('quota_pool.meta_strategy', { strategy: preference.strategy })}
+        </span>,
+        <span key="affinity" className={headerStyles.metaMuted}>
+          {preference.sessionAffinity
+            ? t('quota_pool.meta_affinity_on', {
+                mode: t(`quota_pool.rebind_${rebindMode}`, { defaultValue: rebindMode }),
+              })
+            : t('quota_pool.meta_affinity_off')}
+        </span>,
+      ]
+    : [];
 
   return (
     <div className={styles.page} ref={revealRef}>
@@ -468,151 +662,228 @@ export function QuotaPage() {
         refreshing={loading || batchLoading}
         disableControls={disableControls}
         onRefreshAll={handleRefreshAll}
+        extraMeta={headerMeta}
+        showEmails={showEmails}
+        onToggleEmails={() => setShowEmails((value) => !value)}
       />
 
-      <section className={styles.workbench}>
-        {/* 提供商导航与搜索工具栏分层，避免不同控件争夺视觉焦点。 */}
-        <div className={styles.tabsRow} data-reveal>
-          <ProviderTabs
-            types={TAB_IDS}
-            counts={tabCounts}
-            active={tab}
+      {error && (
+        <div className={styles.errorBanner} role="alert">
+          {error}
+        </div>
+      )}
+
+      {poolVisible && (
+        <section className={styles.section} aria-label={t('quota_management.section_pool')}>
+          <SectionHead
+            title={t('quota_management.section_pool')}
+            hint={t('quota_management.section_pool_hint')}
+          />
+          {preference && !preference.strategyActive && (
+            <p className={styles.note}>
+              {t('quota_pool.strategy_inactive_note', { strategy: preference.strategy })}
+            </p>
+          )}
+          {pool.preferenceMissing && (
+            <p className={styles.note}>{t('quota_pool.routing_unavailable')}</p>
+          )}
+          {pool.preferenceError && (
+            <div className={styles.errorBanner} role="alert">
+              {t('quota_pool.routing_error', { message: pool.preferenceError })}
+            </div>
+          )}
+          <PoolOverview
+            providers={poolProviders}
+            accountsByProvider={poolAccounts}
+            history={pool.history}
+            historyStatus={pool.historyStatus}
+            historyError={pool.historyError}
+            nowMs={nowMs}
             resolvedTheme={resolvedTheme}
-            onChange={handleTabChange}
+            labelFor={(provider) => getTypeLabel(t, provider)}
+            iconFor={renderProviderIcon}
+            onNeedHistorySince={pool.needHistorySince}
+            showEmails={showEmails}
+            pending={pendingToggles}
+            disableControls={disableControls}
+            onToggle={(account, enabled) => void handleToggle(account, enabled)}
+            renderDetails={renderPoolDetails}
+            bankedResetsFor={bankedResetsFor}
           />
-        </div>
+        </section>
+      )}
 
-        <div className={styles.toolbar}>
-          <div className={styles.search}>
-            <IconSearch size={16} className={styles.searchIcon} aria-hidden="true" />
-            <input
-              ref={searchInputRef}
-              className={styles.searchInput}
-              type="search"
-              value={search}
-              onChange={(event) => handleSearchChange(event.target.value)}
-              placeholder={t('quota_management.search_placeholder')}
-              aria-label={t('quota_management.search_label')}
+      {workbenchVisible && (
+        <section className={styles.workbench}>
+          {poolVisible && (
+            <SectionHead
+              title={t('quota_management.section_credentials')}
+              hint={t('quota_management.section_credentials_hint')}
             />
-            {search && (
-              <button
-                type="button"
-                className={styles.clearSearch}
-                aria-label={t('quota_management.search_clear')}
-                title={t('quota_management.search_clear')}
-                onClick={() => {
-                  handleSearchChange('');
-                  searchInputRef.current?.focus();
-                }}
-              >
-                <IconX size={14} aria-hidden="true" />
-              </button>
-            )}
+          )}
+          {/* Provider tabs sit apart from the search toolbar so the controls don't compete. */}
+          <div className={styles.tabsRow} data-reveal>
+            <ProviderTabs
+              types={tabIds}
+              counts={tabCounts}
+              active={activeTab}
+              resolvedTheme={resolvedTheme}
+              onChange={handleTabChange}
+            />
           </div>
-          <div className={styles.viewControls}>
-            <div className={styles.sort}>
-              <Select
-                value={sortMode}
-                options={sortOptions}
-                onChange={handleSortModeChange}
-                ariaLabel={t('quota_management.sort_label')}
-                size="sm"
+
+          <div className={styles.toolbar}>
+            <div className={styles.search}>
+              <IconSearch size={16} className={styles.searchIcon} aria-hidden="true" />
+              <input
+                ref={searchInputRef}
+                className={styles.searchInput}
+                type="search"
+                value={search}
+                onChange={(event) => handleSearchChange(event.target.value)}
+                placeholder={t('quota_management.search_placeholder')}
+                aria-label={t('quota_management.search_label')}
               />
+              {search && (
+                <button
+                  type="button"
+                  className={styles.clearSearch}
+                  aria-label={t('quota_management.search_clear')}
+                  title={t('quota_management.search_clear')}
+                  onClick={() => {
+                    handleSearchChange('');
+                    searchInputRef.current?.focus();
+                  }}
+                >
+                  <IconX size={14} aria-hidden="true" />
+                </button>
+              )}
             </div>
-            <CardLayoutSwitch value={layout} onChange={handleLayoutChange} />
-          </div>
-        </div>
-
-        {error && (
-          <div className={styles.errorBanner} role="alert">
-            {error}
-          </div>
-        )}
-
-        {loading ? (
-          <div className={styles.grid} aria-hidden="true">
-            {Array.from({ length: SKELETON_CARD_COUNT }, (_, index) => (
-              <Skeleton key={index} height={168} rounded={14} />
-            ))}
-          </div>
-        ) : isEmpty ? (
-          <EmptyState
-            title={
-              search.trim()
-                ? t('quota_management.search_empty_title')
-                : tab === 'all'
-                  ? t('quota_management.empty_title')
-                  : t(`${QUOTA_ADAPTERS[tab].i18nPrefix}.empty_title`)
-            }
-            description={
-              search.trim()
-                ? t('quota_management.search_empty_desc')
-                : tab === 'all'
-                  ? t('quota_management.empty_desc')
-                  : t(`${QUOTA_ADAPTERS[tab].i18nPrefix}.empty_desc`)
-            }
-            action={
-              search.trim() ? (
-                <Button variant="secondary" size="sm" onClick={() => handleSearchChange('')}>
-                  {t('quota_management.search_clear')}
-                </Button>
-              ) : tab === 'all' ? undefined : (
-                <Button variant="secondary" size="sm" onClick={() => handleTabChange('all')}>
-                  {t('auth_files.filter_all')}
-                </Button>
-              )
-            }
-          />
-        ) : (
-          // One container for every layout, so switching layouts never remounts the cards.
-          <StackedColumns
-            stacked={layout !== 'even'}
-            className={layout === 'even' ? styles.grid : undefined}
-            {...(layout === 'compact' ? QUOTA_COMPACT_COLUMNS : QUOTA_STACKED_COLUMNS)}
-            items={pageItems.map((entry, index) => ({
-              key: cardKey(entry),
-              node: renderCard(entry, index),
-              settled: getQuota(entry)?.status !== 'loading',
-            }))}
-          />
-        )}
-
-        {!loading && filteredEntries.length > QUOTA_PAGE_SIZE && (
-          <div className={styles.pagination}>
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => setPage(Math.max(1, currentPage - 1))}
-              disabled={currentPage <= 1}
-            >
-              {t('auth_files.pagination_prev')}
-            </Button>
-            <div className={styles.pageInfo}>
-              {t('auth_files.pagination_info', {
-                current: currentPage,
-                total: totalPages,
-                count: filteredEntries.length,
-              })}
+            <div className={styles.viewControls}>
+              <div className={styles.sort}>
+                <Select
+                  value={sortMode}
+                  options={sortOptions}
+                  onChange={handleSortModeChange}
+                  ariaLabel={t('quota_management.sort_label')}
+                  size="sm"
+                />
+              </div>
+              <CardLayoutSwitch value={layout} onChange={handleLayoutChange} />
             </div>
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => setPage(Math.min(totalPages, currentPage + 1))}
-              disabled={currentPage >= totalPages}
-            >
-              {t('auth_files.pagination_next')}
-            </Button>
           </div>
-        )}
 
-        {/* 时间线只比较当前页凭证，避免大量凭证一次性生成无界泳道。 */}
-        <QuotaTimeline
-          entries={pageItems}
-          quotaFor={getQuota}
-          displayNameFor={displayNameFor}
+          {loading ? (
+            <div className={styles.grid} aria-hidden="true">
+              {Array.from({ length: SKELETON_CARD_COUNT }, (_, index) => (
+                <Skeleton key={index} height={168} rounded={14} />
+              ))}
+            </div>
+          ) : isEmpty ? (
+            <EmptyState
+              title={
+                search.trim()
+                  ? t('quota_management.search_empty_title')
+                  : activeTab === 'all'
+                    ? t('quota_management.empty_title')
+                    : t(`${QUOTA_ADAPTERS[activeTab].i18nPrefix}.empty_title`)
+              }
+              description={
+                search.trim()
+                  ? t('quota_management.search_empty_desc')
+                  : activeTab === 'all'
+                    ? t('quota_management.empty_desc')
+                    : t(`${QUOTA_ADAPTERS[activeTab].i18nPrefix}.empty_desc`)
+              }
+              action={
+                search.trim() ? (
+                  <Button variant="secondary" size="sm" onClick={() => handleSearchChange('')}>
+                    {t('quota_management.search_clear')}
+                  </Button>
+                ) : activeTab === 'all' ? undefined : (
+                  <Button variant="secondary" size="sm" onClick={() => handleTabChange('all')}>
+                    {t('auth_files.filter_all')}
+                  </Button>
+                )
+              }
+            />
+          ) : (
+            // One container for every layout, so switching layouts never remounts the cards.
+            <StackedColumns
+              stacked={layout !== 'even'}
+              className={layout === 'even' ? styles.grid : undefined}
+              {...(layout === 'compact' ? QUOTA_COMPACT_COLUMNS : QUOTA_STACKED_COLUMNS)}
+              items={pageItems.map((entry, index) => ({
+                key: cardKey(entry),
+                node: renderCard(entry, index),
+                settled: getQuota(entry)?.status !== 'loading',
+              }))}
+            />
+          )}
+
+          {!loading && filteredEntries.length > QUOTA_PAGE_SIZE && (
+            <div className={styles.pagination}>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => setPage(Math.max(1, currentPage - 1))}
+                disabled={currentPage <= 1}
+              >
+                {t('auth_files.pagination_prev')}
+              </Button>
+              <div className={styles.pageInfo}>
+                {t('auth_files.pagination_info', {
+                  current: currentPage,
+                  total: totalPages,
+                  count: filteredEntries.length,
+                })}
+              </div>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => setPage(Math.min(totalPages, currentPage + 1))}
+                disabled={currentPage >= totalPages}
+              >
+                {t('auth_files.pagination_next')}
+              </Button>
+            </div>
+          )}
+
+          {/* The timeline compares only the current page, so many credentials never yield
+            unbounded lanes. */}
+          <QuotaTimeline
+            entries={pageItems}
+            quotaFor={getQuota}
+            displayNameFor={displayNameFor}
+            resolvedTheme={resolvedTheme}
+          />
+        </section>
+      )}
+
+      <section className={styles.section} aria-label={t('quota_management.section_cost')}>
+        <SectionHead
+          title={t('quota_management.section_cost')}
+          hint={t('quota_management.section_cost_hint')}
+        />
+        <ApiCostSection
+          report={cost.report}
+          status={cost.status}
+          loading={cost.loading}
+          error={cost.error}
+          rangeDays={cost.rangeDays}
+          onRangeChange={cost.changeRange}
+          nowMs={nowMs}
           resolvedTheme={resolvedTheme}
+          showEmails={showEmails}
         />
       </section>
+
+      <details className={styles.about}>
+        <summary className={styles.aboutSummary}>{t('quota_management.about_title')}</summary>
+        <p>{t('quota_pool.in_memory_note')}</p>
+        <p>{t('quota_pool.usage_hint')}</p>
+        <p>{t('api_cost.note')}</p>
+      </details>
     </div>
   );
 }

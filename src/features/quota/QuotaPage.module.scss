@@ -1,7 +1,7 @@
 @use '../../styles/mixins' as *;
 
 /* ============================================================
- * 额度页壳层：纯布局，视觉细节都在各组件的 colocated 模块里。
+ * Quota page shell: layout only; visual details live in each component's colocated module.
  * ============================================================ */
 
 .page {
@@ -12,7 +12,70 @@
   min-width: 0;
 }
 
-/* ---------- 工作区（tabs + 网格 + 分页） ---------- */
+/* ---------- sections (pool, other credentials, cost) ---------- */
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.sectionHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+  padding-top: 6px;
+}
+
+.sectionTitle {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
+}
+
+.sectionHint {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--text-tertiary);
+}
+
+.note {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+
+.about {
+  border-top: 1px solid var(--border-color);
+  padding-top: 12px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text-tertiary);
+
+  p {
+    margin: 8px 0 0;
+    max-width: 920px;
+  }
+}
+
+.aboutSummary {
+  width: fit-content;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  cursor: pointer;
+
+  &:hover {
+    color: var(--text-primary);
+  }
+}
+
+/* ---------- workbench (tabs + grid + pagination) ---------- */
 
 .workbench {
   display: flex;
@@ -21,7 +84,7 @@
   min-width: 0;
 }
 
-/* 提供商导航独占一行，保留原生横向滚动。 */
+/* Provider tabs take their own row and keep native horizontal scrolling. */
 
 .tabsRow {
   display: flex;
@@ -191,9 +254,9 @@
   overflow-wrap: anywhere;
 }
 
-/* ---------- 卡片网格 ----------
- * 列宽由 CSS 决定（不再用 JS 测量）：额度卡承载水位条，取 340px 下限，
- * 与认证文件页配额模式（.gridQuota）同一档。 */
+/* ---------- card grid ----------
+ * CSS decides the column width (no JS measuring): quota cards carry meter bars, so the
+ * minimum is 340px, the same step as the auth files page quota mode (.gridQuota). */
 
 .grid {
   display: grid;
@@ -202,7 +265,7 @@
   align-items: stretch;
 }
 
-/* ---------- 分页 ---------- */
+/* ---------- pagination ---------- */
 
 .pagination {
   display: flex;

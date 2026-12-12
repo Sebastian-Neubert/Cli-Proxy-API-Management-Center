@@ -178,7 +178,7 @@ export function timelineCells(
  * earlier is clipped; applying the raw used percent to that leftover slice
  * draws the overlay past "now".
  */
-function usedFillWithinBar(
+export function usedFillWithinBar(
   windowStartMs: number,
   windowEndMs: number,
   spanStartMs: number,
