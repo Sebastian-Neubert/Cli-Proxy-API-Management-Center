@@ -1,18 +1,17 @@
 /**
- * Subscription usage overview: toolbar plus one pooled-quota chart card per provider.
- * History comes from `GET /quota/history`; without it only the current-state projection
- * is drawn.
+ * Subscription pool: toolbar plus one card per provider with the pooled-quota chart and
+ * the account lanes on the same time axis. History comes from `GET /quota/history`;
+ * without it only the current-state projection is drawn.
  */
 
 import { useId, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Select } from '@/components/ui/Select';
-import { IconEye, IconEyeOff } from '@/components/ui/icons';
 import type { ResolvedTheme } from '@/types/quota';
 import type { QuotaHistory } from '@/types/quotaPool';
 import { TYPE_COLORS } from '@/utils/quota';
 import { HOUR_MS } from '@/utils/time/durations';
-import type { PoolAccount, PoolProvider } from '../logic';
+import { summarizePool, type PoolAccount, type PoolProvider } from '../logic';
 import {
   BURN_WINDOWS_HOURS,
   buildOverviewAccounts,
@@ -21,6 +20,8 @@ import {
   type BurnWindowHours,
 } from '../overview';
 import type { FutureUsage } from '../projection';
+import type { BankedReset } from '../bankedResets';
+import { PoolLanes } from './PoolLanes';
 import { PoolOverviewCard } from './PoolOverviewCard';
 import type { OverviewView } from './PoolOverviewChart';
 import styles from '../QuotaPoolPage.module.scss';
@@ -39,6 +40,15 @@ export interface PoolOverviewProps {
   iconFor: (provider: PoolProvider) => ReactNode;
   /** Called with the earliest instant the visible range (plus burn window) needs. */
   onNeedHistorySince?: (sinceMs: number) => void;
+  showEmails: boolean;
+  /** Account keys with a pending enable/disable request. */
+  pending: ReadonlySet<string>;
+  disableControls: boolean;
+  onToggle: (account: PoolAccount, enabled: boolean) => void;
+  /** Full quota card for an account, opened from its lane. */
+  renderDetails?: (account: PoolAccount) => ReactNode;
+  /** Unspent banked resets of an account, drawn at their expiry on its lane. */
+  bankedResetsFor?: (account: PoolAccount) => readonly BankedReset[];
   /** Initial chart width for static rendering. */
   initialWidth?: number;
 }
@@ -63,6 +73,12 @@ export function PoolOverview({
   labelFor,
   iconFor,
   onNeedHistorySince,
+  showEmails,
+  pending,
+  disableControls,
+  onToggle,
+  renderDetails,
+  bankedResetsFor,
   initialWidth,
 }: PoolOverviewProps) {
   const { t, i18n } = useTranslation();
@@ -70,7 +86,7 @@ export function PoolOverview({
   const [burnWindowHours, setBurnWindowHours] = useState<BurnWindowHours>(3);
   const [futureUsage, setFutureUsage] = useState<FutureUsage>('same');
   const [showAccounts, setShowAccounts] = useState(false);
-  const [showEmails, setShowEmails] = useState(false);
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   const [offset, setOffset] = useState(0);
 
   const { startMs, endMs } = overviewRange(nowMs, offset);
@@ -119,6 +135,13 @@ export function PoolOverview({
       hasHistory,
     ]
   );
+
+  const toggleExpanded = (account: PoolAccount) =>
+    setExpanded((previous) => {
+      const next = new Set(previous);
+      if (!next.delete(account.key)) next.add(account.key);
+      return next;
+    });
 
   const dateFormat = new Intl.DateTimeFormat(i18n.resolvedLanguage, {
     month: 'short',
@@ -188,17 +211,6 @@ export function PoolOverview({
           </button>
         </div>
 
-        <div className={styles.segmented}>
-          <button
-            type="button"
-            aria-pressed={showEmails}
-            onClick={() => setShowEmails((value) => !value)}
-          >
-            {showEmails ? <IconEyeOff size={14} /> : <IconEye size={14} />}
-            {t('quota_pool.overview_show_emails')}
-          </button>
-        </div>
-
         <div className={styles.toolbarRange}>
           <span className={styles.toolbarLabel}>
             {t('quota_pool.overview_range', {
@@ -237,8 +249,11 @@ export function PoolOverview({
         </div>
       )}
 
-      {models.map(({ provider, model }) =>
-        model.accounts.length === 0 ? null : (
+      {models.map(({ provider, model }) => {
+        const accounts = accountsByProvider[provider];
+        const color = providerColor(provider, resolvedTheme);
+        const bankedResets = accounts.map((account) => bankedResetsFor?.(account) ?? []);
+        return (
           <PoolOverviewCard
             key={provider}
             label={labelFor(provider)}
@@ -251,11 +266,29 @@ export function PoolOverview({
             startMs={startMs}
             endMs={endMs}
             nowMs={nowMs}
-            color={providerColor(provider, resolvedTheme)}
+            color={color}
+            summary={summarizePool(accounts, nowMs)}
+            showBankedResetLegend={bankedResets.some((resets) => resets.length > 0)}
             initialWidth={initialWidth}
-          />
-        )
-      )}
+          >
+            <PoolLanes
+              accounts={accounts}
+              startMs={startMs}
+              endMs={endMs}
+              nowMs={nowMs}
+              color={color}
+              showEmails={showEmails}
+              pending={pending}
+              disableControls={disableControls}
+              onToggle={onToggle}
+              expanded={expanded}
+              onToggleExpanded={toggleExpanded}
+              renderDetails={renderDetails}
+              bankedResets={bankedResets}
+            />
+          </PoolOverviewCard>
+        );
+      })}
     </section>
   );
 }

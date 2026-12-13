@@ -588,6 +588,10 @@ describe('overview rendering', () => {
         resolvedTheme: 'dark',
         labelFor: () => 'Claude',
         iconFor: () => null,
+        showEmails: false,
+        pending: new Set<string>(),
+        disableControls: false,
+        onToggle: () => {},
         ...overrides,
       })
     );
@@ -596,7 +600,7 @@ describe('overview rendering', () => {
     const html = render();
     expect(html).toContain('155%');
     expect(html).toContain('of 200%');
-    expect(html).toContain('2 accounts');
+    expect(html).toContain('2 / 2 enabled');
     expect(html).toContain('Pool empty');
     expect(html).toContain('First empty');
     expect(html).toContain('Burn, last 3h');

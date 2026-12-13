@@ -1,9 +1,12 @@
 /**
  * One provider's pooled weekly quota: headline remaining, projected empty times, next
- * reset, burn rate, and the chart.
+ * reset, burn rate and cache-read share, the chart, and the account lanes (children)
+ * drawn on the chart's time axis.
  */
 
-import type { ReactNode } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
+import { formatPercent } from '@/utils/format';
+import type { PoolSummary } from '../logic';
 import { useTranslation } from 'react-i18next';
 import type { OverviewModel } from '../overview';
 import { formatBurnRate, formatPoolPercent, formatRestored } from '../projection';
@@ -23,7 +26,12 @@ export interface PoolOverviewCardProps {
   endMs: number;
   nowMs: number;
   color: string;
+  summary: PoolSummary;
+  /** Some lane carries a banked reset marker. */
+  showBankedResetLegend?: boolean;
   initialWidth?: number;
+  /** Account lanes, rendered under the chart so they share its time axis. */
+  children?: ReactNode;
 }
 
 export function PoolOverviewCard({
@@ -38,7 +46,10 @@ export function PoolOverviewCard({
   endMs,
   nowMs,
   color,
+  summary,
+  showBankedResetLegend = false,
   initialWidth,
+  children,
 }: PoolOverviewCardProps) {
   const { t, i18n } = useTranslation();
   const locale = i18n.resolvedLanguage;
@@ -108,6 +119,14 @@ export function PoolOverviewCard({
       value:
         model.burnPerHour === null ? t('quota_pool.unknown') : formatBurnRate(model.burnPerHour),
     },
+    {
+      key: 'cache',
+      label: t('quota_pool.overview_cache_stat'),
+      value:
+        summary.cacheReadShare24h === null
+          ? t('quota_pool.unknown')
+          : formatPercent(summary.cacheReadShare24h * 100, 1),
+    },
   ];
 
   const chartLabel = t('quota_pool.overview_chart_label', {
@@ -117,14 +136,22 @@ export function PoolOverviewCard({
   });
 
   return (
-    <article className={styles.overviewCard} aria-label={label} data-provider-overview={label}>
+    <article
+      className={styles.overviewCard}
+      style={{ '--lane-accent': color } as CSSProperties}
+      aria-label={label}
+      data-provider-overview={label}
+    >
       <header className={styles.overviewHead}>
         <div className={styles.overviewTitleBlock}>
           <h3 className={styles.overviewTitle}>
             {icon}
             {label}
             <span className={styles.overviewCount}>
-              {t('quota_pool.meta_accounts', { count: model.accounts.length })}
+              {t('quota_pool.summary_accounts_value', {
+                enabled: summary.enabledCount,
+                total: summary.accountCount,
+              })}
             </span>
           </h3>
           <p className={styles.overviewHeadline}>
@@ -158,6 +185,8 @@ export function PoolOverviewCard({
         initialWidth={initialWidth}
       />
 
+      {children}
+
       <footer className={styles.overviewLegend}>
         <span className={styles.overviewLegendTitle}>{t('quota_pool.overview_legend_pool')}</span>
         <span className={styles.overviewLegendItem}>
@@ -186,6 +215,23 @@ export function PoolOverviewCard({
               <line x1="1" x2="21" y1="4" y2="4" stroke={color} strokeWidth="1" opacity="0.5" />
             </svg>
             {t('quota_pool.overview_legend_accounts')}
+          </span>
+        )}
+        <span className={styles.overviewLegendTitle}>
+          {t('quota_management.lane_legend_title')}
+        </span>
+        <span className={styles.overviewLegendItem}>
+          <span className={`${styles.legendSwatch} ${styles.laneBarLive}`} aria-hidden="true" />
+          {t('quota_management.windows_legend_current')}
+        </span>
+        <span className={styles.overviewLegendItem}>
+          <span className={`${styles.legendSwatch} ${styles.laneBarNext}`} aria-hidden="true" />
+          {t('quota_management.windows_legend_upcoming')}
+        </span>
+        {showBankedResetLegend && (
+          <span className={styles.overviewLegendItem}>
+            <span className={styles.legendBankedReset} aria-hidden="true" />
+            {t('quota_management.windows_legend_reset_credit')}
           </span>
         )}
         {model.unknownCount > 0 && (
