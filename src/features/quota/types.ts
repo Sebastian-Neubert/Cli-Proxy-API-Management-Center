@@ -35,6 +35,7 @@ export interface QuotaClassMap {
   // Codex 重置积分
   codexResetCredits: string;
   codexResetCreditsTitle: string;
+  codexResetCreditsHint: string;
   codexResetCreditRow: string;
   codexResetCreditRowSoon: string;
   codexResetCreditLabel: string;
@@ -74,6 +75,7 @@ export const QUOTA_CLASS_KEYS: readonly (keyof QuotaClassMap)[] = [
   'elitePlanValue',
   'codexResetCredits',
   'codexResetCreditsTitle',
+  'codexResetCreditsHint',
   'codexResetCreditRow',
   'codexResetCreditRowSoon',
   'codexResetCreditLabel',
@@ -110,4 +112,6 @@ export interface QuotaBodyProps<TState> {
   planItems?: ReactNode;
   /** Host-owned content placed right after the plan row, before usage rows. */
   afterPlan?: ReactNode;
+  /** The proxy uses a manual reset by itself shortly before it expires. */
+  resetsAutoUsed?: boolean;
 }

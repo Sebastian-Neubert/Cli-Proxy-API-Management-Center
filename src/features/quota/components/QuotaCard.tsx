@@ -88,6 +88,7 @@ export function QuotaCard(props: QuotaCardProps) {
   const status = quota?.status ?? 'idle';
   const loading = status === 'loading';
   const sideReadQuota = fetchedQuota === undefined ? quota : (fetchedQuota ?? undefined);
+  const resetsAutoUsed = file.bankedResets?.autoUse === true;
   const claudeReset = useClaudeResetGrants(
     file,
     entry.type === 'claude' && (sideReadQuota?.status ?? 'idle') !== 'idle',
@@ -118,7 +119,11 @@ export function QuotaCard(props: QuotaCardProps) {
   ) : undefined;
   const claudeAfterPlan = showClaudeReset ? (
     <>
-      <ClaudeResetGrantDetails grants={claudeReset.grants} classes={quotaClasses} />
+      <ClaudeResetGrantDetails
+        grants={claudeReset.grants}
+        classes={quotaClasses}
+        autoUsed={resetsAutoUsed}
+      />
       {claudeReset.message && (
         <div role="status" className={quotaClasses.codexResetCreditsError}>
           {t(`claude_reset.${claudeReset.message}`)}
@@ -218,6 +223,7 @@ export function QuotaCard(props: QuotaCardProps) {
             classes={quotaClasses}
             planItems={claudePlanItems}
             afterPlan={entry.type === 'codex' ? codexAfterPlan : claudeAfterPlan}
+            resetsAutoUsed={resetsAutoUsed}
           />
         ) : !retainedClaudeUsage ? (
           <div className={styles.idleHint}>{t(`${adapter.i18nPrefix}.idle`)}</div>

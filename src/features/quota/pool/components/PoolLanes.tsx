@@ -19,13 +19,15 @@ import {
   meterTone,
   placeBarLabel,
   remainingOf,
+  windowIdentity,
   type LabelPlacement,
   type LaneBar,
 } from '../lanes';
 import { projectBankedResets, type BankedReset } from '../bankedResets';
 import { cacheReadShare, windowLengthParts, type PoolAccount } from '../logic';
-import { maskIdentity } from '../overviewFormat';
+import { formatDuration, maskIdentity } from '../overviewFormat';
 import { CHART_MARGIN } from './PoolOverviewChart';
+import type { QuotaWindow } from '@/types/quotaPool';
 import styles from '../QuotaPoolPage.module.scss';
 
 export interface PoolLanesProps {
@@ -47,6 +49,7 @@ export interface PoolLanesProps {
   bankedResets?: readonly (readonly BankedReset[])[];
 }
 
+const MINUTE_MS = 60_000;
 /** Rough width of the 11px reset label; only used to decide where it fits. */
 const LABEL_CHAR_PX = 6.2;
 /** Margin around the "now" line and reset pins that the reset label keeps clear of. */
@@ -153,6 +156,12 @@ export function PoolLanes({
     const parts = windowLengthParts(minutes);
     return parts ? t(`quota_pool.window_length_${parts.unit}`, { count: parts.value }) : '';
   };
+  /** `5h` for a window identified by its length, otherwise the upstream name. */
+  const windowLabel = (window: QuotaWindow | null) => {
+    if (!window) return '';
+    const { name } = windowIdentity(window);
+    return name || lengthLabel(window.windowMinutes) || unknown;
+  };
   const instant = (ms: number) => spanFormat.format(new Date(ms));
   const bankedResetTitle = (reset: BankedReset) =>
     [
@@ -196,15 +205,18 @@ export function PoolLanes({
           <div className={styles.laneInfo}>
             <span className={styles.laneHeadTitle}>{t('quota_management.lane_metrics_title')}</span>
             <span className={styles.laneMetrics}>
-              {columns.map((column) => (
-                <span
-                  key={column.name}
-                  className={styles.laneMetric}
-                  title={lengthLabel(column.windowMinutes) || undefined}
-                >
-                  {column.name || unknown}
-                </span>
-              ))}
+              {columns.map((column) => {
+                const length = lengthLabel(column.windowMinutes);
+                return (
+                  <span
+                    key={column.key}
+                    className={styles.laneMetric}
+                    title={(column.name && length) || undefined}
+                  >
+                    {column.name || length || unknown}
+                  </span>
+                );
+              })}
               {hasCache && (
                 <span
                   className={styles.laneMetricCache}
@@ -227,7 +239,9 @@ export function PoolLanes({
         const share = shares[accountIndex];
         const banked = projectBankedResets(bankedResets[accountIndex] ?? [], startMs, endMs, nowMs);
         const laterTitle = banked.later.map(bankedResetTitle).join('\n\n');
-        const windowByName = new Map(account.windows.map((window) => [window.name, window]));
+        const windowByKey = new Map(
+          account.windows.map((window) => [windowIdentity(window).key, window])
+        );
         const email = (file.email ?? '').trim();
         const isOpen = expanded.has(key);
         const details = isOpen ? renderDetails?.(account) : null;
@@ -282,34 +296,44 @@ export function PoolLanes({
 
               <span className={styles.laneMetrics}>
                 {columns.map((column) => {
-                  const window = windowByName.get(column.name);
+                  const window = windowByKey.get(column.key);
                   if (!window) {
-                    return <span key={column.name} className={styles.laneMetric} />;
+                    return <span key={column.key} className={styles.laneMetric} />;
                   }
                   const remaining = remainingOf(window);
                   const tone = meterTone(window);
-                  const name = window.name || unknown;
+                  const name = windowLabel(window);
                   const length = lengthLabel(window.windowMinutes);
+                  const resetAtMs =
+                    window.resetAtMs !== null && window.resetAtMs > nowMs ? window.resetAtMs : null;
+                  // The last minute still reads "1m" instead of "0m".
+                  const untilReset =
+                    resetAtMs === null
+                      ? ''
+                      : formatDuration(t, Math.max(MINUTE_MS, resetAtMs - nowMs));
                   const reset =
-                    window.resetAtMs !== null && window.resetAtMs > nowMs
-                      ? t('quota_management.lane_resets', {
-                          time: timeFormat.format(new Date(window.resetAtMs)),
-                        })
-                      : t('quota_pool.window_reset_unknown');
+                    resetAtMs === null
+                      ? t('quota_pool.window_reset_unknown')
+                      : `${t('quota_management.lane_resets', {
+                          time: timeFormat.format(new Date(resetAtMs)),
+                        })} (${t('quota_pool.overview_in', { duration: untilReset })})`;
                   return (
                     <span
-                      key={column.name}
+                      key={column.key}
                       className={`${styles.laneMetric} ${styles[`laneMetric_${tone}`]}`}
                       title={[
-                        `${name}${length ? ` (${length})` : ''}`,
+                        `${name}${length && length !== name ? ` (${length})` : ''}`,
                         t(`quota_pool.status_${tone}`),
                         reset,
                       ].join(' · ')}
                     >
                       <span className={styles.laneMetricLabel}>{name}</span>
                       <span className={styles.laneMetricBody}>
-                        <span className={styles.laneMetricValue}>
-                          {remaining === null ? '–' : formatPercent(remaining, 0)}
+                        <span className={styles.laneMetricValues}>
+                          <span>{remaining === null ? '–' : formatPercent(remaining, 0)}</span>
+                          {untilReset && (
+                            <span className={styles.laneMetricReset}>{untilReset}</span>
+                          )}
                         </span>
                         <span className={styles.laneMeter} aria-hidden="true">
                           <span
@@ -380,7 +404,7 @@ export function PoolLanes({
                     key={bar.startMs}
                     className={`${styles.laneBar} ${barClass(bar)}`}
                     style={{ left: `${bar.leftPercent}%`, width: `${bar.widthPercent}%` }}
-                    title={`${lane.long?.name ?? ''} ${spanLabel(bar)}${
+                    title={`${windowLabel(lane.long)} ${spanLabel(bar)}${
                       bar.remainingPercent !== null
                         ? `\n${t('quota_management.lane_remaining', {
                             value: formatPercent(bar.remainingPercent, 0),

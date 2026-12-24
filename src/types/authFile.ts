@@ -3,7 +3,12 @@
  */
 
 import type { RecentRequestBucket } from '@/utils/recentRequests';
-import type { QuotaResetInfo, QuotaWindow, TokenUsageSnapshot } from './quotaPool';
+import type {
+  BankedResetSnapshot,
+  QuotaResetInfo,
+  QuotaWindow,
+  TokenUsageSnapshot,
+} from './quotaPool';
 
 export type AuthFileType =
   | 'qwen'
@@ -88,6 +93,8 @@ export interface AuthFileItem {
   quotaReset?: QuotaResetInfo;
   /** Per-credential token buckets for the current hour and the last 24 hours. */
   tokenUsage?: TokenUsageSnapshot;
+  /** Manual resets the proxy read by itself; absent until its first successful read. */
+  bankedResets?: BankedResetSnapshot;
   [key: string]: unknown;
 }
 

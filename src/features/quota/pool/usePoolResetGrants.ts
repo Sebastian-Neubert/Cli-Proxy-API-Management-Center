@@ -1,7 +1,8 @@
 /**
  * Claude reset-grant reads for the pool lanes. Uses the quota card's delayed read, in-flight
  * dedupe and per-state memo, so an opened details card reuses the lane's read and the
- * other way round. One attempt per fetched quota state, never an automatic retry.
+ * other way round. One attempt per fetched quota state, never an automatic retry. The
+ * proxy's own snapshot fills in without any read.
  */
 
 import { useEffect, useState } from 'react';
@@ -14,6 +15,7 @@ import { useAuthStore } from '@/stores';
 import { normalizeAuthIndex } from '@/utils/quota';
 import { getQuotaCacheKey } from '@/utils/quota/identity';
 import {
+  newestResetGrants,
   readResetGrantsForCard,
   recallResetGrantRead,
   rememberResetGrantRead,
@@ -36,11 +38,9 @@ export function usePoolResetGrants(
       const state = quotaByKey[getQuotaCacheKey(account.file)] as { status?: string } | undefined;
       // Same eligibility as the card: any finished fetch, failed ones included.
       const status = state?.status ?? 'idle';
-      if (!state || status === 'idle' || status === 'loading' || recallResetGrantRead(state)) {
-        return [];
-      }
       const authIndex = normalizeAuthIndex(account.file.auth_index ?? account.file.authIndex);
-      return authIndex ? [{ state, authIndex }] : [];
+      if (!state || status === 'idle' || status === 'loading' || !authIndex) return [];
+      return recallResetGrantRead(state, authIndex) ? [] : [{ state, authIndex }];
     });
     if (reads.length === 0) return;
     let cancelled = false;
@@ -50,18 +50,19 @@ export function usePoolResetGrants(
       () => {
         reads.forEach(({ state, authIndex }) => {
           // An opened details card may have read it during the delay.
-          if (recallResetGrantRead(state)) return;
+          if (recallResetGrantRead(state, authIndex)) return;
+          const readAtMs = Date.now();
           void readResetGrantsForCard(authIndex)
             .then(
-              (status) => {
-                if (sameSession()) rememberResetGrantRead(state, { status });
+              (read) => {
+                if (sameSession()) rememberResetGrantRead(state, read);
               },
               (error: unknown) => {
                 const message =
                   error instanceof AnthropicResetGrantError && error.code === 'rate_limited'
                     ? 'rate_limited'
                     : 'read_error';
-                if (sameSession()) rememberResetGrantRead(state, { message });
+                if (sameSession()) rememberResetGrantRead(state, { message, readAtMs });
               }
             )
             .finally(() => {
@@ -77,8 +78,11 @@ export function usePoolResetGrants(
     };
   }, [accounts, quotaByKey, connected]);
 
-  return (account) => {
-    const read = recallResetGrantRead(quotaByKey[getQuotaCacheKey(account.file)]);
-    return read && 'status' in read ? read.status : null;
+  return ({ file }) => {
+    const authIndex = normalizeAuthIndex(file.auth_index ?? file.authIndex);
+    return newestResetGrants(
+      recallResetGrantRead(quotaByKey[getQuotaCacheKey(file)], authIndex),
+      file
+    );
   };
 }

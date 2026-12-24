@@ -1787,6 +1787,7 @@
     "weekday_fri": "Cum",
     "weekday_sat": "Cmt",
     "lane_resets": "{{time}} sıfırlanır",
+    "resets_auto_used": "Proxy, bir sıfırlamayı süresi dolmadan 5 dakika önce otomatik olarak kullanır.",
     "lane_remaining": "{{value}} kaldı",
     "lane_cache": "Önbellek",
     "lane_metrics_title": "Kalan",

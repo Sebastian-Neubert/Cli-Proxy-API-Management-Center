@@ -1787,6 +1787,7 @@
     "weekday_fri": "금",
     "weekday_sat": "토",
     "lane_resets": "{{time}} 재설정",
+    "resets_auto_used": "프록시가 만료 5분 전에 초기화를 자동으로 사용합니다.",
     "lane_remaining": "{{value}} 남음",
     "lane_cache": "캐시",
     "lane_metrics_title": "잔여",

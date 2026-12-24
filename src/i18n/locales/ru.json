@@ -1800,6 +1800,7 @@
     "weekday_fri": "Пт",
     "weekday_sat": "Сб",
     "lane_resets": "сброс {{time}}",
+    "resets_auto_used": "Прокси автоматически использует сброс за 5 минут до истечения его срока.",
     "lane_remaining": "осталось {{value}}",
     "lane_cache": "Кэш",
     "lane_metrics_title": "Осталось",

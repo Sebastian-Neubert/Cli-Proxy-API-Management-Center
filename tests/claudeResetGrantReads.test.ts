@@ -1,12 +1,15 @@
-import { expect, test } from 'bun:test';
+import { expect, setSystemTime, test } from 'bun:test';
 import {
   createResetGrantReader,
+  newestResetGrants,
   scheduleResetGrantRead,
   RESET_GRANT_READ_DELAY_MS,
   recallResetGrantRead,
   rememberResetGrantRead,
 } from '../src/features/quota/providers/claude/resetGrantReads';
+import { markResetSpent } from '../src/features/quota/spentResets';
 import type { AnthropicResetGrantStatus } from '../src/services/api/claudeResetGrants';
+import { apiClient } from '../src/services/api/client';
 
 const status: AnthropicResetGrantStatus = {
   eligible: false,
@@ -80,7 +83,7 @@ test('shares concurrent credential reads only within a session and never caches 
   requests[1].resolve(status);
   expect(await otherResult).toMatchObject({ message: 'session' });
   requests[2].resolve(status);
-  expect(await fresh).toBe(status);
+  expect((await fresh).status).toBe(status);
   const next = read('a');
   expect(requests).toHaveLength(4);
   requests[3].resolve(status);
@@ -104,12 +107,97 @@ test('failed reads are released without automatic retry', async () => {
 
 test('a remount with the same fetched state reuses the last read; a new fetch does not', () => {
   const fetched = { status: 'success' };
-  expect(recallResetGrantRead(fetched)).toBeUndefined();
-  rememberResetGrantRead(fetched, { status });
-  expect(recallResetGrantRead(fetched)).toEqual({ status });
-  rememberResetGrantRead(fetched, { message: 'rate_limited' });
-  expect(recallResetGrantRead(fetched)).toEqual({ message: 'rate_limited' });
-  expect(recallResetGrantRead({ status: 'success' })).toBeUndefined();
-  rememberResetGrantRead(undefined, { status });
-  expect(recallResetGrantRead(undefined)).toBeUndefined();
+  expect(recallResetGrantRead(fetched, 'idx-a')).toBeUndefined();
+  rememberResetGrantRead(fetched, { status, readAtMs: 1 });
+  expect(recallResetGrantRead(fetched, 'idx-a')).toEqual({ status, readAtMs: 1 });
+  rememberResetGrantRead(fetched, { message: 'rate_limited', readAtMs: 2 });
+  expect(recallResetGrantRead(fetched, 'idx-a')).toEqual({ message: 'rate_limited', readAtMs: 2 });
+  expect(recallResetGrantRead({ status: 'success' }, 'idx-a')).toBeUndefined();
+  rememberResetGrantRead(undefined, { status, readAtMs: 1 });
+  expect(recallResetGrantRead(undefined, 'idx-a')).toBeUndefined();
+});
+
+test('shows the newer of the card read and the proxy snapshot', () => {
+  const passive: AnthropicResetGrantStatus = { ...status, eligible: true };
+  const file = {
+    name: 'claude-a.json',
+    auth_index: 'idx-a',
+    bankedResets: { observedAtMs: 1000, autoUse: true, claude: passive },
+  };
+  // Without a fetch the snapshot alone fills the card and the lane.
+  expect(newestResetGrants(undefined, file)).toBe(passive);
+  expect(newestResetGrants({ status, readAtMs: 999 }, file)).toBe(passive);
+  expect(newestResetGrants({ status, readAtMs: 1000 }, file)).toBe(status);
+  // A failed card read does not hide what the proxy knows.
+  expect(newestResetGrants({ message: 'read_error', readAtMs: 1001 }, file)).toBe(passive);
+  expect(
+    newestResetGrants({ message: 'read_error', readAtMs: 1001 }, { name: 'claude-a.json' })
+  ).toBeNull();
+});
+
+test('a spent reset takes the snapshot loaded at that time out until the proxy sends another', () => {
+  const passive: AnthropicResetGrantStatus = { ...status, eligible: true };
+  // The proxy clock may run ahead, so the times say nothing about the order.
+  const before = { observedAtMs: Date.now() + 60_000, autoUse: true, claude: passive };
+  const file = { name: 'claude-spent.json', auth_index: 'idx-spent', bankedResets: before };
+  const read = { status, readAtMs: Date.now() + 1 };
+  expect(newestResetGrants(read, file)).toBe(passive);
+  setSystemTime(read.readAtMs - 1);
+  try {
+    markResetSpent('idx-spent', before, apiClient.getConnectionRevision());
+  } finally {
+    setSystemTime();
+  }
+  expect(newestResetGrants(undefined, file)).toBeNull();
+  expect(newestResetGrants(read, file)).toBe(status);
+  const next = { ...before, observedAtMs: before.observedAtMs + 1 };
+  expect(newestResetGrants(undefined, { ...file, bankedResets: next })).toBe(passive);
+  expect(newestResetGrants(undefined, { ...file, auth_index: 'idx-other' })).toBe(passive);
+  // A poll that was under way may deliver yet another snapshot from before.
+  const requested = (requestedAtMs: number) => ({
+    ...file,
+    bankedResets: { ...next, requestedAtMs },
+  });
+  expect(newestResetGrants(undefined, requested(read.readAtMs - 2))).toBeNull();
+  expect(newestResetGrants(undefined, requested(read.readAtMs))).toBe(passive);
+});
+
+test('a read that started before a spent reset is neither shown, reused nor shared', async () => {
+  const requests: ReturnType<typeof deferred>[] = [];
+  const read = createResetGrantReader({
+    revision: () => 1,
+    read: () => {
+      const request = deferred();
+      requests.push(request);
+      return request.promise;
+    },
+  });
+  const file = { name: 'claude-lane.json', auth_index: 'idx-lane' };
+  const fetched = { status: 'success' };
+  const start = Date.now();
+  try {
+    setSystemTime(start);
+    const early = read('idx-lane');
+    setSystemTime(start + 1000);
+    markResetSpent('idx-lane', undefined, apiClient.getConnectionRevision());
+    setSystemTime(start + 2000);
+    const late = read('idx-lane');
+    expect(requests).toHaveLength(2);
+
+    // The early read lands last and still counts the reset.
+    requests[1].resolve(status);
+    requests[0].resolve({ ...status, eligible: true });
+    rememberResetGrantRead(fetched, await early);
+    expect(newestResetGrants(await early, file)).toBeNull();
+    expect(recallResetGrantRead(fetched, 'idx-lane')).toBeUndefined();
+
+    rememberResetGrantRead(fetched, { message: 'read_error', readAtMs: start });
+    expect(recallResetGrantRead(fetched, 'idx-lane')).toBeUndefined();
+
+    rememberResetGrantRead(fetched, await late);
+    rememberResetGrantRead(fetched, await early);
+    expect(newestResetGrants(recallResetGrantRead(fetched, 'idx-lane'), file)).toBe(status);
+  } finally {
+    setSystemTime();
+  }
 });

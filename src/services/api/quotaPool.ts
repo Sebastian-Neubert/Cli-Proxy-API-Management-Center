@@ -1,7 +1,8 @@
 /**
  * Pooled quota windows, token usage and routing preference (v8 management API).
  *
- * `GET /credentials` entries may carry `quota_windows`, `quota_reset` and `token_usage`;
+ * `GET /credentials` entries may carry `quota_windows`, `quota_reset`, `token_usage` and
+ * `banked_resets` (the manual resets the proxy read for Claude/Codex subscriptions);
  * `GET /routing/preference` ranks Claude/Codex accounts the way soonest-reset routing does.
  * `GET /quota/history` returns recorded quota windows per Claude/Codex account.
  * Older backends omit the fields and answer the preference and history routes with 404.
@@ -9,8 +10,11 @@
 
 import { apiClient } from './client';
 import { isRecord } from '@/utils/helpers';
+import { normalizeCodexResetCreditsPayload } from '@/utils/quota/resetCredits';
 import { parseTimestampMs } from '@/utils/timestamp';
+import { parseAnthropicResetGrantStatus } from './claudeResetGrants';
 import type {
+  BankedResetSnapshot,
   QuotaHistory,
   QuotaHistoryAccount,
   QuotaHistoryPoint,
@@ -74,6 +78,26 @@ export function normalizeQuotaReset(value: unknown): QuotaResetInfo | undefined 
     windowMinutes: readMinutes(value.window_minutes ?? value.windowMinutes),
     observedAtMs: readInstantMs(value.observed_at ?? value.observedAt),
   };
+}
+
+/** `payload` keeps the upstream format, so it goes through the same parsers as a direct read. */
+export function normalizeBankedResets(
+  provider: string,
+  value: unknown
+): BankedResetSnapshot | undefined {
+  if (!isRecord(value)) return undefined;
+  const observedAtMs = readInstantMs(value.observed_at);
+  if (observedAtMs === null) return undefined;
+  const base = { observedAtMs, autoUse: value.auto_use === true };
+  if (provider === 'codex') {
+    const codex = normalizeCodexResetCreditsPayload(value.payload);
+    return codex.invalidPayload ? undefined : { ...base, codex };
+  }
+  if (provider === 'claude') {
+    const claude = parseAnthropicResetGrantStatus(value.payload);
+    return claude ? { ...base, claude } : undefined;
+  }
+  return undefined;
 }
 
 const normalizeTotals = (value: unknown): TokenUsageTotals => {

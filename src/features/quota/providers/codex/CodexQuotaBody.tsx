@@ -30,6 +30,7 @@ export function CodexQuotaBody({
   classes,
   planItems,
   afterPlan,
+  resetsAutoUsed = false,
 }: QuotaBodyProps<CodexQuotaState>) {
   const { t, i18n } = useTranslation();
   const now = useNow();
@@ -164,6 +165,11 @@ export function CodexQuotaBody({
               </div>
             );
           })}
+          {resetsAutoUsed && (
+            <div className={classes.codexResetCreditsHint}>
+              {t('quota_management.resets_auto_used')}
+            </div>
+          )}
         </div>
       ) : rateLimitResetCreditsError ? (
         <div className={classes.codexResetCreditsError}>

@@ -27,8 +27,8 @@ const grant = (overrides: Partial<AnthropicResetGrant> = {}): AnthropicResetGran
   percentUsed: {},
   ...overrides,
 });
-const render = (grants: AnthropicResetGrant[]) =>
-  renderToStaticMarkup(createElement(ClaudeResetGrantDetails, { grants, classes }));
+const render = (grants: AnthropicResetGrant[], autoUsed?: boolean) =>
+  renderToStaticMarkup(createElement(ClaudeResetGrantDetails, { grants, classes, autoUsed }));
 
 beforeAll(async () => {
   await i18n.changeLanguage('en');
@@ -44,6 +44,14 @@ describe('Claude reset grant details', () => {
     expect(markup).toContain(formatInstantShort(expiry));
     expect(markup).toContain('class="quotaResetRelative"');
     expect(markup).toContain('in 11 days');
+  });
+
+  test('says that the proxy uses an expiring reset by itself', () => {
+    const hint = 'The proxy uses a reset automatically 5 minutes before it expires.';
+    expect(render([grant()], true)).toContain(hint);
+    expect(render([grant()], false)).not.toContain(hint);
+    // Without an expiry there is nothing to use early.
+    expect(render([grant({ endsAt: null })], true)).not.toContain(hint);
   });
 
   test('hides empty and spent grants', () => {

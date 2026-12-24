@@ -5,6 +5,9 @@
  * field is optional on the wire and absent on older backends.
  */
 
+import type { AnthropicResetGrantStatus } from '@/services/api/claudeResetGrants';
+import type { CodexResetCreditsSummary } from '@/utils/quota/resetCredits';
+
 /** One upstream rate-limit window (Claude `5h`/`7d`, Codex `primary`/`secondary`). */
 export interface QuotaWindow {
   name: string;
@@ -24,6 +27,17 @@ export interface QuotaResetInfo {
   window: string;
   windowMinutes: number | null;
   observedAtMs: number | null;
+}
+
+/** Manual resets of an account as the proxy last read them upstream. */
+export interface BankedResetSnapshot {
+  observedAtMs: number;
+  /** When this browser asked for the credential list that carried the snapshot. */
+  requestedAtMs?: number;
+  /** The proxy uses a reset by itself shortly before it expires. */
+  autoUse: boolean;
+  codex?: CodexResetCreditsSummary;
+  claude?: AnthropicResetGrantStatus;
 }
 
 /** Mutually exclusive token buckets: input tokens exclude cache reads and writes. */

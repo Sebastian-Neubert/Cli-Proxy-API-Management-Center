@@ -14,7 +14,7 @@ import type {
   CodexQuotaWindow,
   CodexUsagePayload,
 } from '@/types';
-import { apiCallApi, authFilesApi, getApiCallErrorMessage } from '@/services/api';
+import { apiCallApi, apiClient, authFilesApi, getApiCallErrorMessage } from '@/services/api';
 import { guardConfigConnection } from '@/services/api/configValue';
 import { isRecord } from '@/utils/helpers';
 import {
@@ -40,6 +40,7 @@ import {
   isDisabledAuthFile,
 } from '@/utils/quota';
 import { normalizeAuthIndex } from '@/utils/authIndex';
+import { markResetSpent } from '../../spentResets';
 import type { QuotaProviderData } from '../types';
 
 const CODEX_OPTIONAL_REQUEST_TIMEOUT_MS = 8000;
@@ -527,6 +528,7 @@ const consumeCodexRateLimitResetCredit = async (
 
 const resetCodexQuota = async (file: AuthFileItem, t: TFunction): Promise<CodexQuotaData> => {
   const assertConnection = guardConfigConnection();
+  const session = apiClient.getConnectionRevision();
   const authIndex = await consumeCodexRateLimitResetCredit(file, t);
   try {
     // Never clear a different connection's cooldown after awaiting redemption.
@@ -539,6 +541,9 @@ const resetCodexQuota = async (file: AuthFileItem, t: TFunction): Promise<CodexQ
   } catch {
     // Redemption already succeeded: direct the operator to the existing clear action.
     throw new Error(t('codex_quota.reset_cooldown_failed'));
+  } finally {
+    // The proxy drops its list with the cooldown, so every list requested until now is old.
+    markResetSpent(authIndex, file.bankedResets, session);
   }
   return fetchCodexQuota(file, t);
 };
