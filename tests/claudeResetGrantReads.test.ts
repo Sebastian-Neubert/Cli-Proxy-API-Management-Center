@@ -1,13 +1,13 @@
 import { expect, setSystemTime, test } from 'bun:test';
 import {
   createResetGrantReader,
-  markResetSpent,
   newestResetGrants,
   scheduleResetGrantRead,
   RESET_GRANT_READ_DELAY_MS,
   recallResetGrantRead,
   rememberResetGrantRead,
 } from '../src/features/quota/providers/claude/resetGrantReads';
+import { markResetSpent } from '../src/features/quota/spentResets';
 import type { AnthropicResetGrantStatus } from '../src/services/api/claudeResetGrants';
 
 const status: AnthropicResetGrantStatus = {

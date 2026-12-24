@@ -21,6 +21,7 @@ import { buildClaudeQuotaWindows } from './providers/claude/data';
 import { buildCodexQuotaWindows } from './providers/codex/data';
 import type { QuotaCardState } from './providers';
 import type { QuotaProviderType } from './providers/types';
+import { unspentSnapshot } from './spentResets';
 
 type PassiveWindow = { id: string };
 
@@ -103,8 +104,9 @@ const mergeWindows = <T extends PassiveWindow>(stored: T[], passive: T[]): T[] =
 };
 
 /**
- * Manual reset fields of a Codex state from the proxy's own read, or null when the fetched
- * state knows them better: it is newer and its credit read did not fail.
+ * Manual reset fields of a Codex state from the proxy's own read, or null when that read still
+ * counts a spent reset or the fetched state knows them better: it is newer and its credit read
+ * did not fail.
  */
 export function passiveCodexResets(
   fetched: CodexQuotaState | undefined,
@@ -116,7 +118,7 @@ export function passiveCodexResets(
   | 'rateLimitResetCredits'
   | 'rateLimitResetCreditsError'
 > | null {
-  const snapshot = file.bankedResets;
+  const snapshot = unspentSnapshot(file);
   const resets = snapshot?.codex;
   if (!snapshot || !resets) return null;
   if (

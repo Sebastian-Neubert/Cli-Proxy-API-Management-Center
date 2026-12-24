@@ -5,6 +5,7 @@ import {
 } from '@/services/api/claudeResetGrants';
 import type { AuthFileItem } from '@/types';
 import { normalizeAuthIndex } from '@/utils/quota';
+import { readBeforeSpend, unspentSnapshot } from '../../spentResets';
 
 export const RESET_GRANT_READ_DELAY_MS = 2000;
 
@@ -23,21 +24,6 @@ export type ResetGrantStatusRead = {
 };
 export type ResetGrantCardRead =
   ResetGrantStatusRead | { message: 'rate_limited' | 'read_error'; readAtMs: number };
-
-/**
- * The last reset spent per credential. What was requested before still counts that reset, and
- * so does the proxy snapshot shown at that time if the proxy sends it again.
- */
-const spentResets = new Map<string, { atMs: number; snapshotAtMs?: number }>();
-
-export function markResetSpent(authIndex: string, snapshot: AuthFileItem['bankedResets']) {
-  spentResets.set(authIndex, { atMs: Date.now(), snapshotAtMs: snapshot?.observedAtMs });
-}
-
-const lastSpend = (authIndex: string | null) => spentResets.get(authIndex ?? '');
-
-const readBeforeSpend = (authIndex: string | null, readAtMs: number) =>
-  readAtMs <= (lastSpend(authIndex)?.atMs ?? -Infinity);
 
 /** Only card reads are shared. Spending still performs its own fresh preflight reads. */
 export function createResetGrantReader(
@@ -83,11 +69,8 @@ export function newestResetGrants(
 ): AnthropicResetGrantStatus | null {
   const authIndex = normalizeAuthIndex(file.auth_index ?? file.authIndex);
   const own = read && 'status' in read && !readBeforeSpend(authIndex, read.readAtMs) ? read : null;
-  const snapshot = file.bankedResets;
-  const spent =
-    lastSpend(authIndex)?.snapshotAtMs === snapshot?.observedAtMs ||
-    readBeforeSpend(authIndex, snapshot?.requestedAtMs ?? Infinity);
-  if (!snapshot?.claude || spent) return own?.status ?? null;
+  const snapshot = unspentSnapshot(file);
+  if (!snapshot?.claude) return own?.status ?? null;
   return own && own.readAtMs >= snapshot.observedAtMs ? own.status : snapshot.claude;
 }
 

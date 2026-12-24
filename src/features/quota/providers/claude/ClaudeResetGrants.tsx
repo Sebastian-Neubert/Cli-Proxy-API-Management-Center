@@ -15,7 +15,6 @@ import {
 } from './resetGrantOperations';
 import { canChooseResetGrant } from './resetGrantChoice';
 import {
-  markResetSpent,
   newestResetGrants,
   readResetGrantsForCard,
   recallResetGrantRead,
@@ -23,6 +22,7 @@ import {
   scheduleResetGrantRead,
   type ResetGrantStatusRead,
 } from './resetGrantReads';
+import { markResetSpent } from '../../spentResets';
 
 /**
  * Card-owned reads; the session-scoped journal owns spending and ambiguous retries.
