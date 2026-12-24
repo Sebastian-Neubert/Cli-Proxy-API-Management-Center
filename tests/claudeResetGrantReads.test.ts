@@ -9,6 +9,7 @@ import {
 } from '../src/features/quota/providers/claude/resetGrantReads';
 import { markResetSpent } from '../src/features/quota/spentResets';
 import type { AnthropicResetGrantStatus } from '../src/services/api/claudeResetGrants';
+import { apiClient } from '../src/services/api/client';
 
 const status: AnthropicResetGrantStatus = {
   eligible: false,
@@ -143,7 +144,7 @@ test('a spent reset takes the snapshot loaded at that time out until the proxy s
   expect(newestResetGrants(read, file)).toBe(passive);
   setSystemTime(read.readAtMs - 1);
   try {
-    markResetSpent('idx-spent', before);
+    markResetSpent('idx-spent', before, apiClient.getConnectionRevision());
   } finally {
     setSystemTime();
   }
@@ -178,7 +179,7 @@ test('a read that started before a spent reset is neither shown, reused nor shar
     setSystemTime(start);
     const early = read('idx-lane');
     setSystemTime(start + 1000);
-    markResetSpent('idx-lane', undefined);
+    markResetSpent('idx-lane', undefined, apiClient.getConnectionRevision());
     setSystemTime(start + 2000);
     const late = read('idx-lane');
     expect(requests).toHaveLength(2);

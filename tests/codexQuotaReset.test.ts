@@ -2,6 +2,7 @@ import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import type { TFunction } from 'i18next';
 import { passiveCodexResets } from '@/features/quota/passiveQuota';
 import { CODEX_CONFIG } from '@/features/quota/providers/codex/data';
+import { markResetSpent } from '@/features/quota/spentResets';
 import { apiCallApi, authFilesApi, apiClient } from '@/services/api';
 import {
   CODEX_RATE_LIMIT_RESET_CREDITS_CONSUME_URL,
@@ -17,6 +18,15 @@ const response = (body: unknown, statusCode = 200) => ({
   header: {},
 });
 const reset = () => CODEX_CONFIG.resetQuota!(file, t);
+const withOneReset = (observedAtMs: number, requestedAtMs?: number) => ({
+  ...file,
+  bankedResets: {
+    observedAtMs,
+    requestedAtMs,
+    autoUse: true,
+    codex: { availableCount: 1, applicableAvailableCount: null, credits: [] },
+  },
+});
 const mocks: Array<{ mockRestore(): void }> = [];
 afterEach(() => {
   for (const mock of mocks.splice(0)) mock.mockRestore();
@@ -93,14 +103,8 @@ describe('Codex reset gateway cooldown', () => {
     );
     const observedAtMs = Date.now() - 60_000;
     const listed = (seconds: number, requestedAtMs: number) => ({
-      ...file,
+      ...withOneReset(observedAtMs + seconds * 1000, requestedAtMs),
       auth_index: 'test-spent',
-      bankedResets: {
-        observedAtMs: observedAtMs + seconds * 1000,
-        requestedAtMs,
-        autoUse: true,
-        codex: { availableCount: 1, applicableAvailableCount: null, credits: [] },
-      },
     });
     const before = listed(0, observedAtMs);
     mocks.push(
@@ -121,13 +125,46 @@ describe('Codex reset gateway cooldown', () => {
     });
   });
 
-  test('does not clear after connection changes during redemption', async () => {
-    const { clear } = setup({ code: 'reset' });
-    const revision = spyOn(apiClient, 'getConnectionRevision')
-      .mockReturnValueOnce(1)
-      .mockReturnValue(2);
-    mocks.push(revision);
-    await expect(reset()).rejects.toThrow('codex_quota.reset_cooldown_failed');
-    expect(clear).not.toHaveBeenCalled();
+  test.each(['redemption', 'cooldown clearing'])(
+    'touches nothing of a connection that replaced this one during %s',
+    async (step) => {
+      const { request, clear } = setup({});
+      let revision = 1;
+      mocks.push(spyOn(apiClient, 'getConnectionRevision').mockImplementation(() => revision));
+      request.mockImplementation(async () => {
+        if (step === 'redemption') revision = 2;
+        return response({ code: 'reset' });
+      });
+      clear.mockImplementation(async () => {
+        revision = 2;
+        return { status: 'ok', auth_index: 'test-index', models: [] };
+      });
+      // The other proxy has a credential with the same index, listed before this reset ends.
+      const listed = withOneReset(Date.now() - 2000, Date.now() - 1000);
+      await expect(CODEX_CONFIG.resetQuota!(listed, t)).rejects.toThrow(
+        'codex_quota.reset_cooldown_failed'
+      );
+      expect(clear).toHaveBeenCalledTimes(step === 'redemption' ? 0 : 1);
+      expect(passiveCodexResets(undefined, listed)).toMatchObject({
+        rateLimitResetCreditsAvailableCount: 1,
+      });
+    }
+  );
+
+  test('a spent reset does not count on the next connection', async () => {
+    setup({ code: 'reset' });
+    let revision = 1;
+    mocks.push(spyOn(apiClient, 'getConnectionRevision').mockImplementation(() => revision));
+    const listed = withOneReset(Date.now() - 1000);
+    await CODEX_CONFIG.resetQuota!(listed, t);
+    expect(passiveCodexResets(undefined, listed)).toBeNull();
+    revision = 2;
+    expect(passiveCodexResets(undefined, listed)).toMatchObject({
+      rateLimitResetCreditsAvailableCount: 1,
+    });
+    // A late end on the old connection does not replace what the new one recorded.
+    markResetSpent('test-index', listed.bankedResets, 2);
+    markResetSpent('test-index', undefined, 1);
+    expect(passiveCodexResets(undefined, listed)).toBeNull();
   });
 });

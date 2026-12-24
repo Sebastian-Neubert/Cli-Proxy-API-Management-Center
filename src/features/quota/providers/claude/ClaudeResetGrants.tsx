@@ -125,7 +125,7 @@ export function useClaudeResetGrants(
         (answer.code === 'reset' ||
           answer.code === 'already_used' ||
           answer.code === 'cooldown_clear_failed');
-      if (spent) markResetSpent(authIndex, file.bankedResets);
+      if (spent) markResetSpent(authIndex, file.bankedResets, session);
       if (!current()) return;
       if (spent) setDialog(null);
       showNotification(
