@@ -1780,6 +1780,7 @@
     "weekday_fri": "五",
     "weekday_sat": "六",
     "lane_resets": "{{time}} 重置",
+    "resets_auto_used": "代理会在重置过期前 5 分钟自动使用它。",
     "lane_remaining": "剩余 {{value}}",
     "lane_cache": "缓存",
     "lane_metrics_title": "剩余",

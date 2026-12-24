@@ -75,7 +75,7 @@ import type { QuotaProviderType } from './providers/types';
 import { useDevinQuotaAutoLoad } from './providers/devin/useDevinQuotaAutoLoad';
 import { useQuotaActions } from './hooks/useQuotaActions';
 import { useQuotaBatchLoader } from './hooks/useQuotaBatchLoader';
-import { withPassiveQuota } from './passiveQuota';
+import { passiveCodexResets, withPassiveQuota } from './passiveQuota';
 import { readQuotaUiState, writeQuotaUiState } from './uiState';
 import { PoolOverview } from './pool/components/PoolOverview';
 import {
@@ -617,12 +617,14 @@ export function QuotaPage() {
   };
 
   const resetGrantsFor = usePoolResetGrants(poolAccounts.claude, claudeQuota);
-  const bankedResetsFor = (account: PoolAccount) =>
-    bankedResetsOf(
-      account.provider,
-      quotaByType[account.provider][getQuotaCacheKey(account.file)],
-      account.provider === 'claude' ? resetGrantsFor(account) : null
-    );
+  const bankedResetsFor = (account: PoolAccount) => {
+    if (account.provider === 'claude') {
+      return bankedResetsOf('claude', undefined, resetGrantsFor(account));
+    }
+    const fetched = codexQuota[getQuotaCacheKey(account.file)];
+    const passive = passiveCodexResets(fetched, account.file);
+    return bankedResetsOf('codex', passive ? { status: 'success', ...passive } : fetched, null);
+  };
 
   const renderPoolDetails = (account: PoolAccount) => {
     const entry = poolEntryByKey.get(account.key);

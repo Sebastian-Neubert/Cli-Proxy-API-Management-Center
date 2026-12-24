@@ -4,10 +4,7 @@ import { useNow } from '@/hooks/useNow';
 import { useAuthStore } from '@/stores/useAuthStore';
 import { useNotificationStore } from '@/stores';
 import { apiClient } from '@/services/api/client';
-import {
-  AnthropicResetGrantError,
-  type AnthropicResetGrantStatus,
-} from '@/services/api/claudeResetGrants';
+import { AnthropicResetGrantError } from '@/services/api/claudeResetGrants';
 import type { AuthFileItem } from '@/types';
 import { normalizeAuthIndex } from '@/utils/quota';
 import {
@@ -18,16 +15,23 @@ import {
 } from './resetGrantOperations';
 import { canChooseResetGrant } from './resetGrantChoice';
 import {
+  markResetSpent,
+  newestResetGrants,
   readResetGrantsForCard,
   recallResetGrantRead,
   rememberResetGrantRead,
   scheduleResetGrantRead,
+  type ResetGrantStatusRead,
 } from './resetGrantReads';
 
-/** Card-owned reads; the session-scoped journal owns spending and ambiguous retries. */
+/**
+ * Card-owned reads; the session-scoped journal owns spending and ambiguous retries.
+ * `readUpstream` allows the card's own read. Without it the card still shows the snapshot
+ * the proxy sent with the credential.
+ */
 export function useClaudeResetGrants(
   file: AuthFileItem,
-  enabled: boolean,
+  readUpstream: boolean,
   disabled: boolean,
   refreshToken: unknown,
   onRefresh: () => void
@@ -41,7 +45,7 @@ export function useClaudeResetGrants(
   const now = useNow();
   const authIndex = normalizeAuthIndex(file.auth_index ?? file.authIndex);
   const key = JSON.stringify([file.name, authIndex]);
-  const [status, setStatus] = useState<AnthropicResetGrantStatus | null>(null);
+  const [read, setRead] = useState<ResetGrantStatusRead | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [reload, setReload] = useState(0);
@@ -50,13 +54,13 @@ export function useClaudeResetGrants(
   const generation = useRef(0);
   useEffect(() => {
     const version = ++generation.current;
-    setStatus(null);
-    if (!enabled || disabled || !sessionActive || !authIndex) return;
+    setRead(null);
+    if (!readUpstream || disabled || !sessionActive || !authIndex) return;
     // A remount reuses the read for the same fetched state; a reload after spending reads fresh.
     const restoreRemembered = () => {
-      const remembered = reload === 0 ? recallResetGrantRead(refreshToken) : undefined;
+      const remembered = reload === 0 ? recallResetGrantRead(refreshToken, authIndex) : undefined;
       if (!remembered) return false;
-      if ('status' in remembered) setStatus(remembered.status);
+      if ('status' in remembered) setRead(remembered);
       setMessage('status' in remembered ? '' : remembered.message);
       return true;
     };
@@ -67,12 +71,13 @@ export function useClaudeResetGrants(
     const cancelRead = scheduleResetGrantRead(() => {
       // An earlier mount's read may have finished during the delay.
       if (restoreRemembered()) return;
+      const readAtMs = Date.now();
       void readResetGrantsForCard(authIndex).then(
-        (result) => {
+        (landed) => {
           // Remember even after unmount so a remount does not read again.
-          if (sameSession()) rememberResetGrantRead(refreshToken, { status: result });
+          if (sameSession()) rememberResetGrantRead(refreshToken, landed);
           if (current()) {
-            setStatus(result);
+            setRead(landed);
             setMessage('');
           }
         },
@@ -81,7 +86,7 @@ export function useClaudeResetGrants(
             error instanceof AnthropicResetGrantError && error.code === 'rate_limited'
               ? 'rate_limited'
               : 'read_error';
-          if (sameSession()) rememberResetGrantRead(refreshToken, { message });
+          if (sameSession()) rememberResetGrantRead(refreshToken, { message, readAtMs });
           if (current()) setMessage(message);
         }
       );
@@ -91,8 +96,10 @@ export function useClaudeResetGrants(
       cancelRead();
       generation.current += 1;
     };
-  }, [authIndex, key, enabled, disabled, sessionActive, session, refreshToken, reload]);
+  }, [authIndex, key, readUpstream, disabled, sessionActive, session, refreshToken, reload]);
 
+  const status = newestResetGrants(read, file);
+  const enabled = readUpstream || file.bankedResets?.claude !== undefined;
   const operation = resetGrantOperations.inspect(key);
   const pending = operation && !operation.code ? operation : undefined;
   const grants = [...(status?.grants ?? [])];
@@ -113,15 +120,14 @@ export function useClaudeResetGrants(
     setBusy(true);
     try {
       const answer = await resetGrantOperations.run(key, authIndex, selected);
-      if (!current()) return;
-      if (
+      const spent =
         !answer.unresolved &&
         (answer.code === 'reset' ||
           answer.code === 'already_used' ||
-          answer.code === 'cooldown_clear_failed')
-      ) {
-        setDialog(null);
-      }
+          answer.code === 'cooldown_clear_failed');
+      if (spent) markResetSpent(authIndex, file.bankedResets);
+      if (!current()) return;
+      if (spent) setDialog(null);
       showNotification(
         answer.code === 'cooldown_clear_failed'
           ? t('auth_files.cooldown_reset_failed', {
@@ -177,6 +183,6 @@ export function useClaudeResetGrants(
     canRedeemGrant,
     busy,
     confirm,
-    message: pending ? (expired ? 'expired' : 'unknown') : message,
+    message: pending ? (expired ? 'expired' : 'unknown') : status ? '' : message,
   };
 }

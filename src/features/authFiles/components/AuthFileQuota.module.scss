@@ -309,6 +309,11 @@ button.quotaMessageAction {
   color: var(--text-tertiary);
 }
 
+.codexResetCreditsHint {
+  font-size: $quota-font-size;
+  color: var(--text-tertiary);
+}
+
 .codexResetCreditRow {
   display: flex;
   align-items: baseline;

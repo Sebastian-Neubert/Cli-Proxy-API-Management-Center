@@ -33,7 +33,9 @@ import type { QuotaWindow } from '@/types/quotaPool';
 import type { AuthFilesResponse } from '@/types/authFile';
 
 const NOW = Date.parse('2026-11-13T12:00:00Z');
-const DAY = 24 * 60 * 60 * 1000;
+const MINUTE = 60 * 1000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
 
 const CLAUDE_A = {
   id: 'claude-a.json',
@@ -384,6 +386,9 @@ describe('pool logic', () => {
     expect(windowLengthParts(10080)).toEqual({ value: 7, unit: 'day' });
     expect(windowLengthParts(90)).toEqual({ value: 90, unit: 'minute' });
     expect(windowLengthParts(null)).toBeNull();
+    // Upstream may report a minute less than the nominal length.
+    expect(windowLengthParts(299)).toEqual({ value: 5, unit: 'hour' });
+    expect(windowLengthParts(10079)).toEqual({ value: 7, unit: 'day' });
     expect(windowTone('allowed')).toBe('ok');
     expect(windowTone('allowed_warning')).toBe('warning');
     expect(windowTone('rejected')).toBe('limited');
@@ -445,6 +450,46 @@ describe('pool rendering', () => {
     expect(html).toContain('Weekly reset not reported yet');
     expect(html).toContain('20%');
     expect(html).not.toContain('Details');
+  });
+
+  test('Codex windows are labelled by length with the time until they reset', () => {
+    const pool = buildPoolAccounts(normalizedFiles(), null);
+    const account = {
+      ...pool.codex[0],
+      windows: [
+        {
+          name: 'primary',
+          windowMinutes: 300,
+          resetAtMs: NOW + 2 * HOUR + 53 * MINUTE,
+          status: '',
+          usedPercent: 0,
+        },
+        {
+          name: 'secondary',
+          windowMinutes: 10080,
+          resetAtMs: NOW + 2 * DAY + 22 * HOUR,
+          status: '',
+          usedPercent: 65,
+        },
+      ],
+    };
+    const html = renderLanes({ accounts: [account] });
+    // Header row and lane.
+    expect(html.match(/>5h</g)?.length).toBe(2);
+    expect(html.match(/>7d</g)?.length).toBe(2);
+    expect(html).not.toContain('primary');
+    expect(html).not.toContain('secondary');
+    expect(html).toContain('<span>100%</span><span>2h 53m</span>');
+    expect(html).toContain('<span>35%</span><span>2d 22h</span>');
+    expect(html).toMatch(/title="5h · [^"]* · resets [^"]* \(in 2h 53m\)"/);
+
+    // The last minute does not read "0m", and a passed reset shows no time at all.
+    const at = (resetAtMs: number) =>
+      renderLanes({
+        accounts: [{ ...account, windows: [{ ...account.windows[0], resetAtMs }] }],
+      });
+    expect(at(NOW + 1000)).toContain('<span>100%</span><span>1m</span>');
+    expect(at(NOW - 1000)).toContain('<span><span>100%</span></span>');
   });
 
   test('details open the account card inline', () => {
@@ -557,6 +602,23 @@ describe('pool lanes model', () => {
       [window({ name: '7d_sonnet' }), window({ name: '5h', windowMinutes: 300 })],
     ]);
     expect(columns.map((column) => column.name)).toEqual(['5h', '7d', '7d_sonnet']);
+  });
+
+  test('positional Codex windows share a column by length, not by position', () => {
+    const columns = laneColumns([
+      [
+        window({ name: 'primary', windowMinutes: 300 }),
+        window({ name: 'secondary', windowMinutes: 10080 }),
+      ],
+      // A plan without a 5-hour limit reports the weekly window first.
+      [window({ name: 'primary', windowMinutes: 10079 })],
+      [window({ name: 'secondary', windowMinutes: null })],
+    ]);
+    expect(columns).toEqual([
+      { key: 'length:300', name: '', windowMinutes: 300 },
+      { key: 'length:10080', name: '', windowMinutes: 10080 },
+      { key: 'secondary', name: 'secondary', windowMinutes: null },
+    ]);
   });
 
   test('a lane leaves an empty cell for a window it does not report', () => {

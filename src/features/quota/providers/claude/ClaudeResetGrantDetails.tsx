@@ -9,10 +9,16 @@ import type { QuotaClassMap } from '../../types';
 interface ClaudeResetGrantDetailsProps {
   grants: readonly AnthropicResetGrant[];
   classes: QuotaClassMap;
+  /** The proxy uses a grant by itself shortly before it expires. */
+  autoUsed?: boolean;
 }
 
 /** Match Codex's reset-credit details without treating a multi-reset grant as one credit. */
-export function ClaudeResetGrantDetails({ grants, classes }: ClaudeResetGrantDetailsProps) {
+export function ClaudeResetGrantDetails({
+  grants,
+  classes,
+  autoUsed = false,
+}: ClaudeResetGrantDetailsProps) {
   const { t, i18n } = useTranslation();
   const now = useNow();
   const remaining = grants
@@ -50,6 +56,11 @@ export function ClaudeResetGrantDetails({ grants, classes }: ClaudeResetGrantDet
           </div>
         );
       })}
+      {autoUsed && remaining.some((grant) => grant.endsAt) && (
+        <div className={classes.codexResetCreditsHint}>
+          {t('quota_management.resets_auto_used')}
+        </div>
+      )}
     </div>
   );
 }

@@ -177,11 +177,19 @@ export function summarizePool(accounts: readonly PoolAccount[], nowMs: number): 
   };
 }
 
+/** Upstream can report a window a minute short of its nominal length, such as 299 for 5h. */
+export function nominalMinutes(minutes: number | null): number | null {
+  if (minutes === null || !(minutes > 0)) return null;
+  const hours = Math.round(minutes / 60) * 60;
+  return hours > 0 && Math.abs(minutes - hours) <= 2 ? hours : minutes;
+}
+
 /** Compact window length: 300 → `5h`, 10080 → `7d`, 90 → `90m`. */
 export function windowLengthParts(
-  minutes: number | null
+  reported: number | null
 ): { value: number; unit: 'day' | 'hour' | 'minute' } | null {
-  if (minutes === null || !(minutes > 0)) return null;
+  const minutes = nominalMinutes(reported);
+  if (minutes === null) return null;
   if (minutes % 1440 === 0) return { value: minutes / 1440, unit: 'day' };
   if (minutes % 60 === 0) return { value: minutes / 60, unit: 'hour' };
   return { value: Math.round(minutes), unit: 'minute' };

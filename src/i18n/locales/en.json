@@ -1787,6 +1787,7 @@
     "weekday_fri": "Fri",
     "weekday_sat": "Sat",
     "lane_resets": "resets {{time}}",
+    "resets_auto_used": "The proxy uses a reset automatically 5 minutes before it expires.",
     "lane_remaining": "{{value}} left",
     "lane_cache": "Cache",
     "lane_metrics_title": "Remaining",

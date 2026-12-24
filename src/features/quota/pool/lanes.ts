@@ -6,7 +6,7 @@
 
 import type { QuotaWindow } from '@/types/quotaPool';
 import { usedFillWithinBar, windowsIn } from '../quotaTimelineModel';
-import { longWindowOf, windowTone, type WindowTone } from './logic';
+import { longWindowOf, nominalMinutes, windowTone, type WindowTone } from './logic';
 
 const MINUTE_MS = 60_000;
 
@@ -90,21 +90,40 @@ export function meterTone(window: QuotaWindow): WindowTone {
   return remaining <= 20 ? 'warning' : 'ok';
 }
 
+/** Codex names its windows by position, which says nothing about their length. */
+const isPositionalName = (name: string) => !name || name === 'primary' || name === 'secondary';
+
+/**
+ * What identifies a window across accounts: its own name, or the length behind a positional
+ * name. A plan without a 5-hour window reports the weekly one as `primary`, so positions
+ * must not decide which windows share a column.
+ */
+export function windowIdentity(window: QuotaWindow): { name: string; key: string } {
+  const minutes = nominalMinutes(window.windowMinutes);
+  return isPositionalName(window.name) && minutes !== null
+    ? { name: '', key: `length:${minutes}` }
+    : { name: window.name, key: window.name };
+}
+
 export interface LaneColumn {
+  /** Matches `windowIdentity(window).key`. */
+  key: string;
+  /** Empty when the window is identified by its length alone. */
   name: string;
   windowMinutes: number | null;
 }
 
 /**
- * Window columns shared by all lanes of one chart: every window name once, shortest
- * window first, so the same window sits at the same spot in every lane.
+ * Window columns shared by all lanes of one chart: every window once, shortest window
+ * first, so the same window sits at the same spot in every lane.
  */
 export function laneColumns(windowLists: readonly (readonly QuotaWindow[])[]): LaneColumn[] {
   const columns = new Map<string, LaneColumn>();
   for (const windows of windowLists) {
     for (const window of windows) {
-      if (!columns.has(window.name)) {
-        columns.set(window.name, { name: window.name, windowMinutes: window.windowMinutes });
+      const { key, name } = windowIdentity(window);
+      if (!columns.has(key)) {
+        columns.set(key, { key, name, windowMinutes: window.windowMinutes });
       }
     }
   }

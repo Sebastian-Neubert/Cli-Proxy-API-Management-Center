@@ -1743,6 +1743,7 @@
     "search_empty_desc": "Hãy thử tên file hoặc email khác, hoặc xóa tìm kiếm.",
     "search_clear": "Xóa tìm kiếm",
     "lane_resets": "đặt lại {{time}}",
+    "resets_auto_used": "Proxy tự động dùng lượt đặt lại 5 phút trước khi lượt đó hết hạn.",
     "lane_remaining": "còn {{value}}",
     "lane_cache": "Cache",
     "lane_metrics_title": "Còn lại",

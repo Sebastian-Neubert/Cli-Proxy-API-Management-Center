@@ -9,6 +9,7 @@ import type { AuthFilesResponse } from '@/types/authFile';
 import type { OAuthModelAliasEntry } from '@/types';
 import { normalizeOAuthProviderKey } from '@/utils/providerKeys';
 import { getQuotaCacheKey } from '@/utils/quota/identity';
+import { resolveAuthProvider } from '@/utils/quota/validators';
 import {
   normalizeRecentRequestAuthIndex,
   normalizeRecentRequestBuckets,
@@ -16,7 +17,12 @@ import {
 } from '@/utils/recentRequests';
 import { parseTimestampMs } from '@/utils/timestamp';
 import { normalizeAuthFileCooldowns, normalizeCooldownTimestamp } from './authFileCooldowns';
-import { normalizeQuotaReset, normalizeQuotaWindows, normalizeTokenUsage } from './quotaPool';
+import {
+  normalizeBankedResets,
+  normalizeQuotaReset,
+  normalizeQuotaWindows,
+  normalizeTokenUsage,
+} from './quotaPool';
 
 type AuthFileStatusResponse = { status: string; disabled: boolean };
 export type AuthFileLookup = { name: string; authIndex?: string };
@@ -269,7 +275,8 @@ const readBooleanField = (value: unknown): boolean | undefined => {
 const normalizeAuthFileEntry = (
   entry: AuthFileEntry,
   observedAt: string | undefined,
-  receivedAtMs: number
+  receivedAtMs: number,
+  requestedAtMs: number
 ): AuthFileEntry => {
   const declaredStatusMessage =
     typeof entry.statusMessage === 'string' ? entry.statusMessage.trim() : '';
@@ -289,6 +296,7 @@ const normalizeAuthFileEntry = (
   const quotaWindows = normalizeQuotaWindows(entry['quota_windows']);
   const quotaReset = normalizeQuotaReset(entry['quota_reset']);
   const tokenUsage = normalizeTokenUsage(entry['token_usage']);
+  const bankedResets = normalizeBankedResets(resolveAuthProvider(entry), entry['banked_resets']);
 
   return {
     ...entry,
@@ -305,6 +313,7 @@ const normalizeAuthFileEntry = (
     ...(quotaWindows ? { quotaWindows } : {}),
     ...(quotaReset ? { quotaReset } : {}),
     ...(tokenUsage ? { tokenUsage } : {}),
+    ...(bankedResets ? { bankedResets: { ...bankedResets, requestedAtMs } } : {}),
     recentRequests: normalizeRecentRequestBuckets(entry.recent_requests ?? entry.recentRequests),
     successCount: normalizeUsageTotal(entry.success),
     failureCount: normalizeUsageTotal(entry.failed),
@@ -320,7 +329,8 @@ const normalizeAuthFileEntry = (
 
 export const normalizeAuthFilesResponse = (
   payload: AuthFilesResponse,
-  receivedAtMs = Date.now()
+  receivedAtMs = Date.now(),
+  requestedAtMs = receivedAtMs
 ): AuthFilesResponse => {
   const observedAt = normalizeCooldownTimestamp(payload?.observed_at);
   const files = Array.isArray(payload?.files) ? payload.files : [];
@@ -344,7 +354,7 @@ export const normalizeAuthFilesResponse = (
   });
 
   const normalizedFiles = Array.from(grouped.values()).map((entries) =>
-    normalizeAuthFileEntry(mergeAuthFileEntries(entries), observedAt, receivedAtMs)
+    normalizeAuthFileEntry(mergeAuthFileEntries(entries), observedAt, receivedAtMs, requestedAtMs)
   );
   normalizedFiles.sort((left, right) => {
     const nameOrder = readTextField(left, 'name').localeCompare(
@@ -550,13 +560,14 @@ export interface AuthFileCooldownResetResponse {
 }
 
 export const authFilesApi = {
-  list: async (lookup?: AuthFileLookup) =>
-    normalizeAuthFilesResponse(
-      await apiClient.get<AuthFilesResponse>(
-        '/credentials',
-        lookup ? { params: { name: lookup.name, auth_index: lookup.authIndex } } : undefined
-      )
-    ),
+  list: async (lookup?: AuthFileLookup) => {
+    const requestedAtMs = Date.now();
+    const response = await apiClient.get<AuthFilesResponse>(
+      '/credentials',
+      lookup ? { params: { name: lookup.name, auth_index: lookup.authIndex } } : undefined
+    );
+    return normalizeAuthFilesResponse(response, undefined, requestedAtMs);
+  },
 
   setStatus: (name: string, disabled: boolean, authIndex?: string) =>
     apiClient.patch<AuthFileStatusResponse>('/credentials/status', {
